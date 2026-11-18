@@ -79,6 +79,21 @@ struct Settings {
     language: Option<String>,
     app_folders: Vec<String>,
     known: Vec<Known>,
+    window: Option<Place>,
+}
+
+/// Where the window was on its monitor, in logical pixels (physical pixels
+/// divided by the monitor's scale), so that the same place and size can be
+/// used on another monitor with another scale.
+#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+#[serde(default)]
+struct Place {
+    /// Offset of the window from the top left corner of its monitor.
+    dx: f64,
+    dy: f64,
+    width: f64,
+    height: f64,
+    maximized: bool,
 }
 
 struct AppState {
@@ -364,6 +379,62 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
     .map_err(err)?
 }
 
+/// Opens the window on the monitor under the mouse cursor, at the place and
+/// size it had on its monitor last time (kept inside this monitor), or in its
+/// middle on the first start.
+fn place_window(w: &tauri::WebviewWindow) {
+    let monitor = w
+        .cursor_position()
+        .ok()
+        .and_then(|c| w.monitor_from_point(c.x, c.y).ok().flatten())
+        .or_else(|| w.primary_monitor().ok().flatten());
+    let Some(m) = monitor else { return };
+    let (scale, origin, area) = (m.scale_factor(), *m.position(), *m.size());
+    let saved = w.state::<AppState>().settings.lock().unwrap().window;
+    let p = saved.unwrap_or(Place { dx: -1.0, dy: -1.0, width: 520.0, height: 820.0, maximized: false });
+    let pw = ((p.width * scale) as i32).min(area.width as i32);
+    let ph = ((p.height * scale) as i32).min(area.height as i32);
+    let (x, y) = if p.dx < 0.0 {
+        ((area.width as i32 - pw) / 2, (area.height as i32 - ph) / 2)
+    } else {
+        (
+            ((p.dx * scale) as i32).clamp(0, area.width as i32 - pw),
+            ((p.dy * scale) as i32).clamp(0, area.height as i32 - ph),
+        )
+    };
+    let _ = w.set_size(tauri::PhysicalSize::new(pw as u32, ph as u32));
+    let _ = w.set_position(tauri::PhysicalPosition::new(origin.x + x, origin.y + y));
+    if p.maximized {
+        let _ = w.maximize();
+    }
+}
+
+/// Keeps the window's place on its monitor in the settings in memory; it is
+/// written to settings.json when the window closes. A minimised window is
+/// left out (Windows moves it far off screen), and a maximised one keeps the
+/// place it had before so that it restores to that.
+fn remember_place(h: &AppHandle) {
+    let Some(w) = h.get_webview_window("main") else { return };
+    if w.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = w.is_maximized().unwrap_or(false);
+    let st = h.state::<AppState>();
+    let mut s = st.settings.lock().unwrap();
+    let mut p = s.window.unwrap_or_default();
+    p.maximized = maximized;
+    if !maximized {
+        if let (Ok(pos), Ok(size), Ok(Some(m))) = (w.outer_position(), w.inner_size(), w.current_monitor()) {
+            let scale = m.scale_factor();
+            p.dx = (pos.x - m.position().x) as f64 / scale;
+            p.dy = (pos.y - m.position().y) as f64 / scale;
+            p.width = size.width as f64 / scale;
+            p.height = size.height as f64 / scale;
+        }
+    }
+    s.window = Some(p);
+}
+
 fn main() {
     let data = paths::data_dir().map_err(err);
     let settings: Settings = data
@@ -388,12 +459,25 @@ fn main() {
                 .title("GarminSync")
                 .decorations(false)
                 .shadow(true)
+                .visible(false)
                 .inner_size(520.0, 820.0)
                 .min_inner_size(440.0, 600.0);
             if let Ok(d) = &data {
                 b = b.data_directory(d.join("webview"));
             }
-            b.build()?;
+            let w = b.build()?;
+            place_window(&w);
+            let h = app.handle().clone();
+            w.on_window_event(move |e| match e {
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => remember_place(&h),
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    let st = h.state::<AppState>();
+                    let s = st.settings.lock().unwrap();
+                    let _ = save(&st, &s);
+                }
+                _ => {}
+            });
+            w.show()?;
             let h = app.handle().clone();
             if let Ok(w) = mtp::watch_devices(move || {
                 if let Ok(d) = list_devices(&h) {
