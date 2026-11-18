@@ -388,7 +388,7 @@ impl Device {
                 let mut off = 0;
                 while off < n {
                     let mut put = 0u32;
-                    stream.Write(buf[off..].as_ptr() as _, (n - off) as u32, Some(&mut put)).ok()?;
+                    stream.Write(buf[off..].as_ptr() as _, (n - off) as u32, Some(&mut put)).ok().with_context(|| format!("write {name}"))?;
                     off += put as usize;
                 }
                 total += n as u64;
@@ -398,9 +398,9 @@ impl Device {
                 let _ = stream.Revert();
                 bail!("{name}: wrote {total} bytes, expected {size}");
             }
-            stream.Commit(STGC_DEFAULT)?;
+            stream.Commit(STGC_DEFAULT).with_context(|| format!("finish {name}"))?;
             let ds: IPortableDeviceDataStream = stream.cast()?;
-            Ok(take_pwstr(ds.GetObjectID()?))
+            Ok(take_pwstr(ds.GetObjectID().with_context(|| format!("id of {name}"))?))
         }
     }
 
@@ -420,7 +420,7 @@ impl Device {
         unsafe {
             let v: IPortableDeviceValues = CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER)?;
             v.SetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME, &HSTRING::from(name))?;
-            let res = self.props.SetValues(&HSTRING::from(id), &v)?;
+            let res = self.props.SetValues(&HSTRING::from(id), &v).with_context(|| format!("rename to {name}"))?;
             if let Ok(err) = res.GetErrorValue(&WPD_OBJECT_ORIGINAL_FILE_NAME) {
                 if err.is_err() {
                     bail!("rename to {name}: {err:?}");

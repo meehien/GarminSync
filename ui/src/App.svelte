@@ -21,7 +21,6 @@
   let error = $state("");
   let settings = $state({ app_folders: [] });
   let dataDir = $state("");
-  let filter = $state("");
   let showMore = $state(false);
   let maximized = $state(false);
   let music = $state(null);
@@ -53,17 +52,15 @@
   const fmtTime = (s) => new Date(s * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const fmtDur = (s) => (s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} h` : `${Math.round(s / 60)} min`);
   const fmtKm = (m) => (m == null || m === 0 ? "" : (m / 1000).toFixed(m >= 10000 ? 1 : 2) + " km");
-  const match = (...xs) => !filter || xs.some((x) => (x ?? "").toLowerCase().includes(filter.toLowerCase()));
 
   let current = $derived(devices.watches.find((w) => w.id === selected));
   let updatesOnly = $derived(upd ? upd.offers.filter((o) => o.action === "Update") : []);
-  let shownUpdates = $derived(updatesOnly.filter((o) => match(o.name, o.part)));
-  let newMaps = $derived(upd ? upd.offers.filter((o) => o.action === "Available" && match(o.name, o.part)) : []);
-  let reinstalls = $derived(upd ? upd.offers.filter((o) => o.action === "Reinstall" && match(o.name, o.part)).sort((a, b) => b.map - a.map) : []);
+  let newMaps = $derived(upd ? upd.offers.filter((o) => o.action === "Available") : []);
+  let reinstalls = $derived(upd ? upd.offers.filter((o) => o.action === "Reinstall").sort((a, b) => b.map - a.map) : []);
   let downloadSize = $derived(updatesOnly.reduce((a, o) => a + o.size, 0));
   let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact" || f.fit === "probable") : []);
-  let shownApps = $derived(apps ? apps.found.filter((f) => match(f.name, f.file_name, f.app_type)) : []);
-  let tracks = $derived(music ? music.tracks.filter((t) => match(t.path, t.section)) : []);
+  let shownApps = $derived(apps ? apps.found : []);
+  let tracks = $derived(music ? music.tracks : []);
   let musicSize = $derived(music ? music.tracks.reduce((a, t) => a + t.size, 0) : 0);
   let selectedTracks = $derived(music ? music.tracks.filter((t) => musicSel[t.id]) : []);
   let unsaved = $derived(activities ? activities.filter((a) => !a.saved) : []);
@@ -73,7 +70,7 @@
     e.kind === 7 ? "music provider" : e.kind === 3 ? "watch face" : e.kind === 8 ? "activity" : (e.ciq ? "" : "built-in ") + (e.kind === 2 ? "glance" : "app");
   const pendingMenu = (e) => apps?.pending_menu.find((p) => p[0] === e.uuid && p[1] === e.kind);
   const shownInMenu = (e) => (pendingMenu(e) ? pendingMenu(e)[2] : e.in_menu);
-  let entries = $derived(apps ? apps.entries.filter((e) => match(e.name)) : []);
+  let entries = $derived(apps ? apps.entries : []);
   let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
   let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
   let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
@@ -485,10 +482,6 @@
       <span data-tauri-drag-region>GarminSync</span>
     </div>
     <div class="center" data-tauri-drag-region>
-      <label class="search">
-        <Icon name="search" size={14} />
-        <input placeholder="Filter parts and apps" bind:value={filter} spellcheck="false" />
-      </label>
     </div>
     <div class="caps">
       <button aria-label="Minimise" onclick={() => win.minimize()}><Icon name="min" /></button>
@@ -621,9 +614,9 @@
             </div>
           </div>
           {#if upd}
-            {#if shownUpdates.length}
+            {#if updatesOnly.length}
               <div class="list">
-                {#each shownUpdates as o (o.key)}{@render offerRow(o, false)}{/each}
+                {#each updatesOnly as o (o.key)}{@render offerRow(o, false)}{/each}
               </div>
             {:else}
               <div class="emptybox ok">Everything on the watch is current: software and maps.</div>
@@ -761,7 +754,7 @@
           {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Garmin's maps are kept up to date by Garmin's map updates; your own .img maps (e.g. from OpenStreetMap) can be added and removed here.</div>{/if}
           {#if maps}
             <div class="list">
-              {#each maps.filter((m) => match(m.name, m.file_name, m.part_number)) as m (m.id)}
+              {#each maps as m (m.id)}
                 <div class="row">
                   <span class:accent={!m.garmin}><Icon name="map" size={18} /></span>
                   <div class="grow">
@@ -790,7 +783,7 @@
           </div>
           {#if activities?.length}
             <div class="list">
-              {#each activities.filter((a) => match(a.name, a.summary?.sport)) as a (a.name)}
+              {#each activities as a (a.name)}
                 <div class="row">
                   <span class:accent={!a.saved}><Icon name="activity" size={18} /></span>
                   <div class="grow">
@@ -846,8 +839,6 @@
   .titlebar { height: 32px; flex: none; display: flex; align-items: center; background: var(--title); border-bottom: 1px solid var(--line); }
   .titlebar .app { display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--strong); font-size: 12px; white-space: nowrap; }
   .center { flex: 1; display: flex; justify-content: center; min-width: 0; padding: 0 8px; }
-  .search { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 240px; height: 22px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--muted); background: var(--bg); }
-  .search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: 12px "Segoe UI", sans-serif; outline: none; }
   .caps { display: flex; height: 32px; }
   .caps button { width: 46px; border: 0; background: transparent; display: grid; place-items: center; cursor: default; }
   .caps button:hover { background: #2d2d2d; }

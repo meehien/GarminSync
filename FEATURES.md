@@ -27,4 +27,5 @@ One row per feature, with the issue and branch it came from.
 | `GarminSync-cli put FILE DIR`: any file into a folder on the watch, safe replace (e.g. an app's settings into GARMIN/Apps/SETTINGS) | done; put, replace, read back and delete tested on a fenix 9 Pro | #12 | feat/12-put |
 | Garmin's service keys in Settings (garmin-keys.json in GarminSyncData), imported from an installed Garmin Express or typed in; `GarminSync-cli import-keys`, `keys` | done; import checked with Express 7.29.1 | #17 | feat/17-garmin-keys |
 | One Updates tab: software (device-software/v1/updates) and universal maps (update, add, reinstall with activation and unlocks); the CLI `check`/`update` the same | done; check verified live for a fenix 9 Pro (3 Etyp updates, 18 maps to add, 11 installed); no map install run yet | #18 | feat/18-updates-tab |
+| No filter box in the title bar (the lists are short) | done | #19 | fix/19-filter-box |
 | fenix 6 Pro | not tested yet | | |
