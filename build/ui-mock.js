@@ -27,7 +27,7 @@ window.__TAURI_INTERNALS__ = {
       case "activities_list": return [
         { name: "2026-11-17-07-12-03.fit", size: 412000, id: "a1", saved: false, summary: { start: 1794899523, sport: "Running", elapsed: 3020, timer: 2950, distance: 8420, avg_hr: 148 } },
         { name: "2026-11-15-10-01-44.fit", size: 1210000, id: "a2", saved: true, summary: { start: 1794733304, sport: "Hiking", elapsed: 11800, timer: 10900, distance: 14310, avg_hr: 121 } } ];
-      case "scan_apps": return { prg_files: [], installed: [
+      case "scan_apps": return { prg_files: [], pending_removal: ["be81"], installed: [
         { uuid: "7cd3", name: "Connect IQ Store", kind: 1, version: 71, file_name: "4FE33CE", size: 463749 },
         { uuid: "be81", name: "WhatsApp", kind: 1, version: 49, file_name: "GBHN1507", size: 670485 },
         { uuid: "c682", name: "Amazon Music", kind: 7, version: 55, file_name: "GBHN1258", size: 293429 } ], found: [

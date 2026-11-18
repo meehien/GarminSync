@@ -334,6 +334,8 @@ struct AppScan {
     /// .prg files still in GARMIN/Apps (copied, not installed yet, or kept
     /// there by older watches); these can be deleted directly.
     prg_files: Vec<FileRef>,
+    /// Installed apps an IN.BIN on the watch removes when it is disconnected.
+    pending_removal: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -359,11 +361,13 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
                 }
             }
         }
-        let installed = match dev.read_path("GARMIN/Apps/OUT.BIN") {
-            Ok(b) => garminsync_core::installed::parse(&b).unwrap_or_default(),
-            Err(_) => Vec::new(),
+        let out_bin = dev.read_path("GARMIN/Apps/OUT.BIN").ok();
+        let installed = out_bin.as_deref().map(|b| garminsync_core::installed::parse(b).unwrap_or_default()).unwrap_or_default();
+        let pending_removal = match (&out_bin, dev.read_path("GARMIN/Apps/IN.BIN").ok()) {
+            (Some(o), Some(i)) => garminsync_core::installed::pending_removals(o, &i).unwrap_or_default(),
+            _ => Vec::new(),
         };
-        Ok(AppScan { found, installed, prg_files })
+        Ok(AppScan { found, installed, prg_files, pending_removal })
     })
     .await
     .map_err(err)?
@@ -388,6 +392,22 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
         .map_err(err)?;
         emit(&app, "app", "done", &name, total, total, &format!("{name} is on the watch. Disconnect it to use it."));
         Ok(name)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Asks the watch to remove installed apps: writes GARMIN/Apps/IN.BIN, the
+/// list of apps to keep, which the watch applies when it is disconnected.
+#[tauri::command]
+async fn remove_apps(id: String, uuids: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let out = dev.read_path("GARMIN/Apps/OUT.BIN").map_err(err)?;
+        let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
+        let req = garminsync_core::installed::removal_request(&out, pending.as_deref(), &uuids).map_err(err)?;
+        dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {}).map_err(err)?;
+        Ok(())
     })
     .await
     .map_err(err)?
@@ -844,6 +864,7 @@ fn main() {
             scan_apps,
             install_app,
             delete_files,
+            remove_apps,
             music_list,
             music_add,
             maps_list,

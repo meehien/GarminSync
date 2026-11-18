@@ -7,6 +7,15 @@
 //! size (7). Garmin's own apps have UUIDs that start with c0ffee15 and no
 //! file name; Connect IQ apps have both. Garmin Express reads the same file
 //! (its IQAppInfo.xml cache lists the same store apps).
+//!
+//! To remove apps the host writes GARMIN/Apps/IN.BIN, the list of entries to
+//! keep: field 3 -> field 5 -> repeated field 1, each with the UUID (1), kind
+//! (2) and the flags of OUT.BIN fields 4 and 9 (3, 4). The watch applies it
+//! when it is disconnected: an entry left out is removed, and the order of
+//! the list becomes the order on the watch. Garmin Express leaves music
+//! providers (kind 7) out of the list and the watch keeps them, so they are
+//! left out here as well. Seen on a fenix 9 Pro (6.74) by removing a watch
+//! face with Express.
 
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -120,6 +129,102 @@ pub fn parse(out_bin: &[u8]) -> Result<Vec<InstalledApp>> {
     Ok(apps)
 }
 
+fn encode_varint(mut v: u64, out: &mut Vec<u8>) {
+    while v >= 0x80 {
+        out.push((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    out.push(v as u8);
+}
+
+fn encode_bytes(field: u64, v: &[u8], out: &mut Vec<u8>) {
+    encode_varint(field << 3 | 2, out);
+    encode_varint(v.len() as u64, out);
+    out.extend_from_slice(v);
+}
+
+fn encode_int(field: u64, v: u64, out: &mut Vec<u8>) {
+    encode_varint(field << 3, out);
+    encode_varint(v, out);
+}
+
+/// One entry of the keep list: (uuid, kind, flag 3, flag 4).
+type Keep = (Vec<u8>, u64, u64, u64);
+
+/// The entries of an IN.BIN, to add to a removal that is still pending.
+fn keep_list_of_in(in_bin: &[u8]) -> Result<Vec<Keep>> {
+    let top = fields(in_bin)?;
+    let l1 = bytes_of(&top, 3).ok_or_else(|| anyhow::anyhow!("no list"))?;
+    let l2 = bytes_of(&fields(l1)?, 5).ok_or_else(|| anyhow::anyhow!("no list"))?.to_vec();
+    let mut out = Vec::new();
+    for (n, v) in fields(&l2)? {
+        if let (1, Val::Bytes(e)) = (n, v) {
+            let f = fields(e)?;
+            let uuid = bytes_of(&f, 1).ok_or_else(|| anyhow::anyhow!("entry without UUID"))?.to_vec();
+            out.push((uuid, int_of(&f, 2), int_of(&f, 3), int_of(&f, 4)));
+        }
+    }
+    Ok(out)
+}
+
+fn keep_list_of_out(out_bin: &[u8]) -> Result<Vec<Keep>> {
+    let top = fields(out_bin)?;
+    let l1 = bytes_of(&top, 3).ok_or_else(|| anyhow::anyhow!("no list"))?;
+    let l2 = bytes_of(&fields(l1)?, 2).ok_or_else(|| anyhow::anyhow!("no list"))?.to_vec();
+    let mut out = Vec::new();
+    for (n, v) in fields(&l2)? {
+        if let (3, Val::Bytes(e)) = (n, v) {
+            let f = fields(e)?;
+            let uuid = bytes_of(&f, 1).ok_or_else(|| anyhow::anyhow!("entry without UUID"))?.to_vec();
+            out.push((uuid, int_of(&f, 2), int_of(&f, 4), int_of(&f, 9)));
+        }
+    }
+    Ok(out)
+}
+
+/// IN.BIN that removes the apps with these UUIDs (hex) and keeps everything
+/// else in the order the watch has it. `pending` is an IN.BIN already on the
+/// watch, which then is the starting point so that earlier removals stay.
+pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]) -> Result<Vec<u8>> {
+    let base = match pending {
+        Some(p) => keep_list_of_in(p)?,
+        None => keep_list_of_out(out_bin)?,
+    };
+    let remove: Vec<String> = remove.iter().map(|r| r.to_ascii_lowercase()).collect();
+    if remove.iter().any(|r| r.starts_with("c0ffee15")) {
+        bail!("Garmin's own apps can not be removed");
+    }
+    let mut list = Vec::new();
+    let mut kept = 0;
+    for (uuid, kind, f3, f4) in base {
+        if kind == 7 || remove.contains(&hex::encode(&uuid)) {
+            continue;
+        }
+        let mut e = Vec::new();
+        encode_bytes(1, &uuid, &mut e);
+        encode_int(2, kind, &mut e);
+        encode_int(3, f3, &mut e);
+        encode_int(4, f4, &mut e);
+        encode_bytes(1, &e, &mut list);
+        kept += 1;
+    }
+    if kept == 0 {
+        bail!("the keep list would be empty");
+    }
+    let mut l1 = Vec::new();
+    encode_bytes(5, &list, &mut l1);
+    let mut out = Vec::new();
+    encode_bytes(3, &l1, &mut out);
+    Ok(out)
+}
+
+/// UUIDs (hex) of the apps an IN.BIN already on the watch will remove when
+/// the watch is disconnected.
+pub fn pending_removals(out_bin: &[u8], in_bin: &[u8]) -> Result<Vec<String>> {
+    let keep: Vec<String> = keep_list_of_in(in_bin)?.into_iter().map(|k| hex::encode(k.0)).collect();
+    Ok(parse(out_bin)?.into_iter().filter(|a| a.kind != 7 && !keep.contains(&a.uuid)).map(|a| a.uuid).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,5 +268,27 @@ mod tests {
         assert_eq!(apps[0].file_name, "GBHN1507");
         assert_eq!(apps[0].version, 49);
         assert_eq!(apps[0].size, 0x95 & 0x7f | 0x76 << 7);
+    }
+
+    #[test]
+    fn removal_keeps_the_rest_in_order() {
+        let mut list = vec![0x08, 0x01, 0x10, 0x1c];
+        let mut g = [0u8; 16];
+        g[..4].copy_from_slice(&[0xc0, 0xff, 0xee, 0x15]);
+        list.extend(entry(g, 2, "Weather ", ""));
+        list.extend(entry([3; 16], 3, "Face ", "FACE1"));
+        list.extend(entry([7; 16], 1, "WhatsApp ", "GBHN1507"));
+        list.extend(entry([9; 16], 7, "Amazon Music ", "GBHN1258"));
+        let out = field(3, &field(2, &list));
+        let face = hex::encode([3u8; 16]);
+        let inb = removal_request(&out, None, &[face.clone()]).unwrap();
+        let keep = keep_list_of_in(&inb).unwrap();
+        // The face is removed, the music provider is not listed (as Express does it).
+        assert_eq!(keep.iter().map(|k| k.0[0]).collect::<Vec<_>>(), vec![0xc0, 7]);
+        assert_eq!(keep.iter().map(|k| k.1).collect::<Vec<_>>(), vec![2, 1]);
+        // A second removal starts from the pending IN.BIN.
+        let inb2 = removal_request(&out, Some(&inb), &[hex::encode([7u8; 16])]).unwrap();
+        assert_eq!(keep_list_of_in(&inb2).unwrap().len(), 1);
+        assert!(removal_request(&out, None, &[hex::encode(g)]).is_err());
     }
 }

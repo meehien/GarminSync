@@ -81,6 +81,18 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// List the Connect IQ apps installed on the watch (from GARMIN/Apps/OUT.BIN).
+    Installed {
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Ask the watch to remove installed apps (by name or UUID); it does so
+    /// when it is disconnected.
+    RemoveApp {
+        apps: Vec<String>,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// List what is below a folder on the watch (names and sizes only).
     Ls {
         path: String,
@@ -292,6 +304,40 @@ fn run(cmd: Cmd) -> Result<()> {
             let (name, bytes) = ciq::payload(&f, &x.part_number)?;
             dev.replace_file("GARMIN/Apps", &name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
             println!("GARMIN/Apps/{name} ({} bytes, {:?}); disconnect the watch to install it", bytes.len(), f.fit);
+        }
+        Cmd::Installed { device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            for a in garminsync_core::installed::parse(&dev.read_path("GARMIN/Apps/OUT.BIN")?)? {
+                println!("{}\t{}\tkind {}\tversion {}\t{} bytes\t{}", a.name, a.file_name, a.kind, a.version, a.size, a.uuid);
+            }
+            if let Some(o) = dev.find("GARMIN/Apps")? {
+                for c in dev.children(&o.id)? {
+                    if !c.is_folder {
+                        println!("file GARMIN/Apps/{} {} bytes", c.name, c.size.unwrap_or(0));
+                    }
+                }
+            }
+        }
+        Cmd::RemoveApp { apps, device } => {
+            use garminsync_core::installed;
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            let out = dev.read_path("GARMIN/Apps/OUT.BIN")?;
+            let all = installed::parse(&out)?;
+            let mut uuids = Vec::new();
+            for want in &apps {
+                let a = all
+                    .iter()
+                    .find(|a| a.uuid.eq_ignore_ascii_case(want) || a.name.eq_ignore_ascii_case(want))
+                    .ok_or_else(|| anyhow::anyhow!("{want} is not installed"))?;
+                if a.kind == 7 {
+                    bail!("{} is a music provider, which this way can not remove", a.name);
+                }
+                uuids.push(a.uuid.clone());
+            }
+            let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
+            let req = installed::removal_request(&out, pending.as_deref(), &uuids)?;
+            dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
+            println!("GARMIN/Apps/IN.BIN written; disconnect the watch to remove {}", apps.join(", "));
         }
         Cmd::Ls { path, device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, false)?;

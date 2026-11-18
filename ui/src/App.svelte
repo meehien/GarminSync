@@ -207,6 +207,17 @@
     await job("send", () => invoke("send_fit", { id: selected, paths }));
   }
 
+  async function removeApp(a) {
+    if (!confirm(`Remove ${a.name} from the watch? It is removed when you disconnect the watch.`)) return;
+    try {
+      await invoke("remove_apps", { id: selected, uuids: [a.uuid] });
+      note(`${a.name} will be removed when the watch is disconnected`);
+    } catch (e) {
+      fail(e);
+    }
+    scanApps();
+  }
+
   async function removePrg(f) {
     if (!confirm(`Delete ${f.name} from GARMIN/Apps?`)) return;
     try {
@@ -543,7 +554,9 @@
                 <div class="row">
                   <Icon name={a.kind === 7 ? "music" : "apps"} size={18} />
                   <div class="grow"><div class="t">{a.name}</div><div class="s">{a.kind === 7 ? "music provider" : a.kind === 2 ? "glance" : "app"} · version {a.version} · {fmtSize(a.size)}</div></div>
-                  <button class="btn" disabled title="Removing installed apps is the next step: it needs the request format the watch expects">Remove</button>
+                  {#if apps.pending_removal.includes(a.uuid)}<span class="chip warn">removed when disconnected</span>
+                  {:else if a.kind === 7}<button class="btn" disabled title="Music providers are removed on the watch or with Garmin Connect">Remove</button>
+                  {:else}<button class="btn" disabled={!!busy} onclick={() => removeApp(a)}>Remove</button>{/if}
                 </div>
               {/each}
             </div>
