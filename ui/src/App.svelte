@@ -468,7 +468,10 @@
       <div class="empty">Connect a watch with its USB cable. It appears here as soon as Windows sees it.</div>
     {/if}
     {#if devices.garmin_mode > 0}
-      <div class="warncard">A watch is in Garmin USB mode: accept the MTP prompt on it, or set System › USB Mode to MTP.</div>
+      <div class="infocard">
+        <strong>A watch is connecting in Garmin USB mode.</strong> It switches to MTP by itself in a moment.
+        <span class="muted">If it stays here, its USB Mode is set to Garmin: accept the MTP prompt on the watch, or set System › USB Mode to MTP.</span>
+      </div>
     {/if}
   </section>
 
@@ -766,7 +769,9 @@
   .bar i { display: block; height: 100%; background: var(--accent-2); border-radius: 2px; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
   .empty { color: var(--muted); padding: 6px 2px; }
-  .warncard { flex: 1 0 100%; padding: 6px 10px; border: 1px dashed #6b5b00; border-radius: 6px; color: var(--warn); font-size: 12px; }
+  .infocard { flex: 1 0 100%; padding: 6px 10px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--text); font-size: 12px; line-height: 1.5; }
+  .infocard strong { color: var(--accent-2); font-weight: 600; }
+  .infocard .muted { display: block; }
 
   .tabs { flex: none; display: flex; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bg); overflow-x: auto; scrollbar-width: none; }
   .tabs button { display: flex; align-items: center; gap: 5px; padding: 8px 7px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap; }

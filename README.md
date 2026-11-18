@@ -19,7 +19,7 @@ Garmin Express sends the watch's own `GARMIN/GarminDevice.xml` to Garmin's updat
 
 The watch itself is reached through Windows Portable Devices (WPD), i.e. the MTP stack that comes with Windows, so no driver is needed. A new file is first written under a temporary name and only then replaces the old one in order to leave the old file in place if a transfer fails half way. System software is installed by the watch itself after it is disconnected.
 
-If the watch's USB mode is set to Garmin it does not show up as an MTP device, and on the fenix 9 the PC can not switch it to MTP (Express can not do it either and logs that the device does not support remounting). GarminSync therefore asks you to accept the MTP prompt on the watch or to set Settings > System > USB Mode to MTP.
+Each time it is connected the watch first shows up in Garmin USB mode for a moment and then switches to MTP by itself if its USB mode is set to MTP, so GarminSync only shows that the watch is connecting. If the USB mode is set to Garmin the watch waits for its MTP prompt to be accepted, as on the fenix 9 the PC can not switch it (Express can not do it either and logs that the device does not support remounting).
 
 ## Portable
 
