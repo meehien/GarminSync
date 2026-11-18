@@ -284,6 +284,45 @@ pub fn change_request(out_bin: &[u8], pending: Option<&[u8]>, changes: &[Change]
     Ok(out)
 }
 
+/// IN.BIN that puts the watch's entries into the order they have in another
+/// OUT.BIN (e.g. one from a backup), so that an order changed by someone
+/// else (Garmin Express sorts the glances its own way) can be restored.
+/// Kinds keep the sequence they have now; entries the reference does not
+/// know stay after the known ones, in their order. Flags are not changed.
+pub fn order_like(out_bin: &[u8], reference_out: &[u8]) -> Result<Vec<u8>> {
+    let base = keep_list_of_out(out_bin)?;
+    let reference = keep_list_of_out(reference_out)?;
+    let mut kinds: Vec<u64> = Vec::new();
+    for k in &base {
+        if !kinds.contains(&k.1) {
+            kinds.push(k.1);
+        }
+    }
+    let mut sorted: Vec<(usize, Keep)> = base.into_iter().enumerate().collect();
+    sorted.sort_by_key(|(i, k)| {
+        let block = kinds.iter().position(|x| *x == k.1).unwrap_or(usize::MAX);
+        let at = reference.iter().position(|r| r.0 == k.0 && r.1 == k.1).unwrap_or(usize::MAX);
+        (block, at, *i)
+    });
+    let mut list = Vec::new();
+    for (_, (uuid, kind, f3, f4)) in sorted {
+        if kind == 7 {
+            continue;
+        }
+        let mut e = Vec::new();
+        encode_bytes(1, &uuid, &mut e);
+        encode_int(2, kind, &mut e);
+        encode_int(3, f3, &mut e);
+        encode_int(4, f4, &mut e);
+        encode_bytes(1, &e, &mut list);
+    }
+    let mut l1 = Vec::new();
+    encode_bytes(5, &list, &mut l1);
+    let mut out = Vec::new();
+    encode_bytes(3, &l1, &mut out);
+    Ok(out)
+}
+
 /// IN.BIN that removes the Connect IQ apps with these UUIDs (hex).
 pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]) -> Result<Vec<u8>> {
     let changes: Vec<Change> = remove.iter().map(|u| Change::Uninstall { uuid: u.clone() }).collect();
@@ -384,6 +423,29 @@ mod tests {
         let inb2 = removal_request(&out, Some(&inb), &[hex::encode([7u8; 16])]).unwrap();
         assert_eq!(keep_list_of_in(&inb2).unwrap().len(), 1);
         assert!(removal_request(&out, None, &[hex::encode(g)]).is_err());
+    }
+
+    #[test]
+    fn order_follows_a_reference() {
+        let g = |n: u8| {
+            let mut u = [0u8; 16];
+            u[..4].copy_from_slice(&[0xc0, 0xff, 0xee, 0x15]);
+            u[15] = n;
+            u
+        };
+        let out_of = |order: &[(u8, u8)]| {
+            let mut list = vec![0x08, 0x01, 0x10, 0x1c];
+            for &(n, kind) in order {
+                list.extend(entry(g(n), kind, "x ", ""));
+            }
+            field(3, &field(2, &list))
+        };
+        // Now: app 1, glances 3 2 4; before: glances 2 3, app 1.
+        let now = out_of(&[(1, 1), (3, 2), (2, 2), (4, 2)]);
+        let before = out_of(&[(2, 2), (3, 2), (1, 1)]);
+        let k = keep_list_of_in(&order_like(&now, &before).unwrap()).unwrap();
+        // Kinds keep their sequence; glances follow the reference, the new one last.
+        assert_eq!(k.iter().map(|k| (k.0[15], k.1)).collect::<Vec<_>>(), vec![(1, 1), (2, 2), (3, 2), (4, 2)]);
     }
 
     #[test]

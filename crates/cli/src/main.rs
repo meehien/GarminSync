@@ -102,6 +102,13 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Put the watch's apps, glances and activities back into the order of an
+    /// OUT.BIN from a backup (GARMIN/Apps/OUT.BIN); applied on disconnect.
+    RestoreOrder {
+        out_bin: PathBuf,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Delete one file on the watch (not a folder).
     Rm {
         path: String,
@@ -365,6 +372,17 @@ fn run(cmd: Cmd) -> Result<()> {
             let dev = mtp::Device::open(&pick(&device)?.id, true)?;
             dev.replace_file(dir, name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
             println!("{dir}/{name} ({} bytes)", bytes.len());
+        }
+        Cmd::RestoreOrder { out_bin, device } => {
+            let reference = std::fs::read(&out_bin)?;
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            if dev.find("GARMIN/Apps/IN.BIN")?.is_some() {
+                bail!("changes to the apps are already waiting for a disconnect; disconnect the watch first");
+            }
+            let out = dev.read_path("GARMIN/Apps/OUT.BIN")?;
+            let req = garminsync_core::installed::order_like(&out, &reference)?;
+            dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
+            println!("GARMIN/Apps/IN.BIN written; disconnect the watch to apply the order");
         }
         Cmd::Rm { path, device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, true)?;
