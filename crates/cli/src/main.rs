@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use prost::Message;
 use garminsync_core::device_xml::{DeviceXml, Version};
@@ -90,6 +90,15 @@ enum Cmd {
     /// when it is disconnected.
     RemoveApp {
         apps: Vec<String>,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Put a file into a folder on the watch (created where missing), e.g. an
+    /// app's settings into GARMIN/Apps/SETTINGS. A file of the same name is
+    /// replaced only once the new one is complete.
+    Put {
+        file: PathBuf,
+        dir: String,
         #[arg(long)]
         device: Option<String>,
     },
@@ -344,6 +353,14 @@ fn run(cmd: Cmd) -> Result<()> {
             let req = installed::removal_request(&out, pending.as_deref(), &uuids)?;
             dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
             println!("GARMIN/Apps/IN.BIN written; disconnect the watch to remove {}", apps.join(", "));
+        }
+        Cmd::Put { file, dir, device } => {
+            let name = file.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow::anyhow!("{}: no file name", file.display()))?;
+            let bytes = std::fs::read(&file).with_context(|| format!("read {}", file.display()))?;
+            let dir = dir.trim_matches('/');
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            dev.replace_file(dir, name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
+            println!("{dir}/{name} ({} bytes)", bytes.len());
         }
         Cmd::Rm { path, device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, true)?;

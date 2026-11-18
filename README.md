@@ -41,6 +41,7 @@ GarminSync-cli check [--all]               what is newer on Garmin's servers
 GarminSync-cli update [PART...] [--dry-run]   download and install newer parts
 GarminSync-cli fetch OUT [PART...]         download parts into a folder, watch untouched
 GarminSync-cli dump OUT [--system] [--resume]   copy the watch with every file's properties
+GarminSync-cli put FILE DIR                put a file into a folder on the watch (replaced only once complete)
 GarminSync-cli write-test                  write, replace and delete a file in GARMIN/GarminSync-test
 ```
 

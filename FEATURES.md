@@ -21,4 +21,5 @@ One row per feature, with the issue and branch it came from.
 | Maps: list with names from the .img header, add and remove the user's own maps | done; Garmin map updates planned | #7 | feat/7-device-content |
 | Activities: list with FIT summaries, save to a folder (also on connect), send courses and workouts | done; Garmin Connect upload planned | #7 | feat/7-device-content |
 | App icon in the spirit of Garmin's delta, settings cog | done | #8 | feat/7-device-content |
+| `GarminSync-cli put FILE DIR`: any file into a folder on the watch, safe replace (e.g. an app's settings into GARMIN/Apps/SETTINGS) | done; put, replace, read back and delete tested on a fenix 9 Pro | #12 | feat/12-put |
 | fenix 6 Pro | not tested yet | | |
