@@ -1,0 +1,498 @@
+//! Garmin sign-in and the Connect and Connect IQ services, as Garmin Express
+//! 7.29.1 uses them.
+//!
+//! The sign-in itself is Garmin's SSO web page in a browser window; the
+//! client only reads the service ticket from the page's navigations and
+//! trades it for an OAuth1 token at connectapi. The token signs every later
+//! call together with the Express consumer key and secret (see keys.rs). The
+//! token does not expire; a 401 means signing in again.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha1::Sha1;
+
+use crate::keys::GarminKeys;
+
+pub const CONNECT: &str = "https://connectapi.garmin.com";
+pub const SERVICES: &str = "https://services.garmin.com";
+
+/// The SSO page Express opens to sign in to Connect for a device.
+pub fn sign_in_url(locale: &str) -> String {
+    format!("https://sso.garmin.com/mobile/sso/{}/sign-in?clientId=GarminExpress_WIN_ShowLegalTerms", locale.replace('-', "_"))
+}
+
+/// The value of a query parameter of `url`, decoded.
+pub fn query_param(url: &str, name: &str) -> Option<String> {
+    let q = url.split_once('?')?.1.split('#').next()?;
+    q.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == name).then(|| decode(v))
+    })
+}
+
+/// Follows the sign-in page's navigations as Express does: the last
+/// `service=` seen and the first `ticket=` (ST-...) give the ticket to trade.
+#[derive(Default)]
+pub struct TicketWatch {
+    service: Option<String>,
+    done: bool,
+}
+
+impl TicketWatch {
+    /// The ticket and its service URL once a navigation carries the ticket.
+    pub fn navigated(&mut self, url: &str) -> Option<(String, String)> {
+        if let Some(s) = query_param(url, "service") {
+            self.service = Some(s);
+        }
+        let ticket = query_param(url, "ticket").filter(|t| t.starts_with("ST-"))?;
+        if self.done {
+            return None;
+        }
+        self.done = true;
+        // Without a service parameter the ticket was issued for the page that
+        // received it (CAS), i.e. the URL without the ticket.
+        let service = self.service.clone().unwrap_or_else(|| strip_param(url, "ticket"));
+        Some((ticket, service))
+    }
+}
+
+fn strip_param(url: &str, name: &str) -> String {
+    let Some((base, q)) = url.split_once('?') else { return url.to_string() };
+    let rest: Vec<&str> = q.split('&').filter(|kv| kv.split('=').next() != Some(name)).collect();
+    if rest.is_empty() { base.to_string() } else { format!("{base}?{}", rest.join("&")) }
+}
+
+/// RFC 3986 encoding as OAuth1 wants it (unreserved characters stay).
+pub fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                match u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                        continue;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            b'+' => out.push(b' '),
+            c => out.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The OAuth1 Authorization header (HMAC-SHA1) for a request. The query of
+/// `url` and `form` (a form body) are part of the signature, a JSON body is
+/// not.
+pub fn oauth_header(
+    method: &str,
+    url: &str,
+    form: &[(&str, &str)],
+    consumer: (&str, &str),
+    token: Option<(&str, &str)>,
+    nonce: &str,
+    timestamp: u64,
+) -> String {
+    let (base, query) = url.split_once('?').unwrap_or((url, ""));
+    let ts = timestamp.to_string();
+    let mut oauth = vec![
+        ("oauth_consumer_key", consumer.0.to_string()),
+        ("oauth_nonce", nonce.to_string()),
+        ("oauth_signature_method", "HMAC-SHA1".to_string()),
+        ("oauth_timestamp", ts),
+        ("oauth_version", "1.0".to_string()),
+    ];
+    if let Some((t, _)) = token {
+        oauth.push(("oauth_token", t.to_string()));
+    }
+    let mut params: Vec<(String, String)> = query
+        .split('&')
+        .filter(|kv| !kv.is_empty())
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            (encode(&decode(k)), encode(&decode(v)))
+        })
+        .chain(form.iter().map(|(k, v)| (encode(k), encode(v))))
+        .chain(oauth.iter().map(|(k, v)| (encode(k), encode(v))))
+        .collect();
+    params.sort();
+    let joined = params.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&");
+    let text = format!("{}&{}&{}", method.to_ascii_uppercase(), encode(base), encode(&joined));
+    let key = format!("{}&{}", encode(consumer.1), encode(token.map(|t| t.1).unwrap_or("")));
+    let mut mac = Hmac::<Sha1>::new_from_slice(key.as_bytes()).expect("any key length");
+    mac.update(text.as_bytes());
+    let sig = crate::updates::base64_encode(&mac.finalize().into_bytes());
+    let mut fields: Vec<String> = oauth.iter().map(|(k, v)| format!("{k}=\"{}\"", encode(v))).collect();
+    fields.push(format!("oauth_signature=\"{}\"", encode(&sig)));
+    format!("OAuth {}", fields.join(", "))
+}
+
+fn nonce() -> String {
+    use md5::{Digest, Md5};
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut h = Md5::new();
+    h.update(format!("{:?}{}{}", SystemTime::now(), std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    hex::encode(h.finalize())
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// The Connect token of a signed-in user.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Auth {
+    pub token: String,
+    pub secret: String,
+    /// Shown in the app, e.g. the account's display name.
+    pub user: String,
+    /// When the sign-in happened (Unix seconds).
+    pub at: u64,
+}
+
+/// An app of the Connect IQ store as the update check returns it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct IqItem {
+    pub app_id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub size: u64,
+    pub latest_internal_version_number: u64,
+    pub latest_version_name: String,
+    pub permissions_changed: bool,
+}
+
+/// A file waiting for the watch in Connect's device message queue.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Message {
+    pub message_id: u64,
+    pub message_type: String,
+    pub device_xml_data_type: String,
+    pub meta_data: Option<MetaData>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MetaData {
+    pub message_url: String,
+    pub absolute: bool,
+    pub app_details: Option<AppDetails>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppDetails {
+    pub id: String,
+}
+
+/// The 16 bytes of an app UUID (32 hex digits, as in OUT.BIN) as the GUID
+/// string the store uses: the bytes in order, 8-4-4-4-12.
+pub fn app_guid(hex32: &str) -> String {
+    let h = hex32.to_ascii_lowercase();
+    if h.len() != 32 {
+        return h;
+    }
+    format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
+}
+
+/// Garmin's preloaded apps (not from the store) start with C0FFEE15-600D.
+pub fn is_builtin(hex32: &str) -> bool {
+    hex32.to_ascii_lowercase().starts_with("c0ffee15600d")
+}
+
+/// Signed calls to connectapi and services.garmin.com.
+pub struct Connect {
+    keys: GarminKeys,
+    auth: Auth,
+    locale: String,
+}
+
+impl Connect {
+    pub fn new(keys: &GarminKeys, auth: &Auth, locale: &str) -> Connect {
+        Connect { keys: keys.clone(), auth: auth.clone(), locale: locale.replace('_', "-") }
+    }
+
+    fn headers<B>(&self, r: ureq::RequestBuilder<B>, method: &str, url: &str, signed: bool) -> ureq::RequestBuilder<B> {
+        let token = signed.then_some((self.auth.token.as_str(), self.auth.secret.as_str()));
+        let auth = oauth_header(method, url, &[], (&self.keys.consumer_key, &self.keys.consumer_secret), token, &nonce(), now());
+        r.header("Authorization", &auth)
+            .header("X-garmin-client-id", &self.keys.client_id)
+            .header("Garmin-Client-Name", "express")
+            .header("Garmin-Client-Version", "7.29.1.0")
+            .header("Garmin-Client-Platform", "WINDOWS")
+            .header("Accept-Language", &self.locale)
+    }
+
+    fn get(&self, url: &str) -> Result<ureq::http::Response<ureq::Body>> {
+        let r = self.headers(ureq::get(url), "GET", url, true).header("Accept", "application/json").call();
+        r.map_err(|e| status_error(e, url))
+    }
+
+    fn post_json(&self, url: &str, body: &Value) -> Result<ureq::http::Response<ureq::Body>> {
+        let r = self
+            .headers(ureq::post(url), "POST", url, true)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .send(&serde_json::to_vec(body)?[..]);
+        r.map_err(|e| status_error(e, url))
+    }
+
+    fn json<T: serde::de::DeserializeOwned>(mut r: ureq::http::Response<ureq::Body>, what: &str) -> Result<T> {
+        let b = r.body_mut().with_config().limit(32 << 20).read_to_vec()?;
+        serde_json::from_slice(&b).with_context(|| format!("{what}: reply"))
+    }
+
+    /// Trades a service ticket from the sign-in page for a Connect token.
+    pub fn sign_in(keys: &GarminKeys, ticket: &str, service: &str, locale: &str) -> Result<Auth> {
+        if !keys.has_oauth() {
+            bail!("Garmin's service keys are missing: import them in Settings first");
+        }
+        let url = format!("{CONNECT}/oauth-service/oauth/preauthorized?ticket={}&login-url={}", encode(ticket), encode(service));
+        let c = Connect::new(keys, &Auth::default(), locale);
+        let mut r = c.headers(ureq::get(&url), "GET", &url, false).call().map_err(|e| status_error(e, "sign-in"))?;
+        let body = r.body_mut().read_to_string()?;
+        let token = query_param(&format!("?{body}"), "oauth_token").context("no token in the sign-in reply")?;
+        let secret = query_param(&format!("?{body}"), "oauth_token_secret").context("no token secret in the sign-in reply")?;
+        let mut auth = Auth { token, secret, user: String::new(), at: now() };
+        let p: Value = Self::json(Connect::new(keys, &auth, locale).get(&format!("{CONNECT}/userprofile-service/userprofile/userProfileBase"))?, "profile")?;
+        auth.user = ["displayName", "userName", "fullName"]
+            .iter()
+            .find_map(|k| p[*k].as_str().filter(|s| !s.is_empty()).map(String::from))
+            .unwrap_or_else(|| "Garmin account".into());
+        Ok(auth)
+    }
+
+    /// Whether the watch is registered to this account in Connect.
+    pub fn registered(&self, unit_id: &str) -> Result<bool> {
+        let url = format!("{CONNECT}/device-service/deviceregistration/device/name/{unit_id}");
+        match self.get(&url) {
+            Ok(_) => Ok(true),
+            Err(e) if e.downcast_ref::<HttpStatus>().is_some_and(|s| matches!(s.0, 403 | 404)) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Registers the watch to this account (the raw GarminDevice.xml).
+    pub fn register(&self, device_xml: &str) -> Result<()> {
+        let url = format!("{CONNECT}/device-service/deviceregistration/device");
+        let r = self
+            .headers(ureq::post(&url), "POST", &url, true)
+            .header("Content-Type", "application/xml")
+            .header("Accept", "application/json")
+            .send(device_xml.as_bytes());
+        match r {
+            Ok(_) => Ok(()),
+            Err(ureq::Error::StatusCode(409)) => bail!("the watch is registered to another Garmin account"),
+            Err(e) => Err(status_error(e, "register")),
+        }
+    }
+
+    /// Newer versions of the installed store apps, `apps` as (UUID hex,
+    /// OUT.BIN version). `sku` is the Model/PartNumber of GarminDevice.xml.
+    pub fn iq_updates(&self, sku: &str, apps: &[(String, u64)]) -> Result<Vec<IqItem>> {
+        if apps.is_empty() {
+            return Ok(vec![]);
+        }
+        let list: Vec<Value> = apps.iter().map(|(u, v)| json!({ "appId": app_guid(u), "internalVersionNumber": v })).collect();
+        let body = json!({ "apps": list, "deviceSKU": sku, "locale": self.locale });
+        Self::json(self.post_json(&format!("{SERVICES}/express/appstore/rest/apps/updates"), &body)?, "app updates")
+    }
+
+    /// Asks Garmin to send these app versions to the watch; they then wait in
+    /// the device message queue.
+    pub fn iq_install(&self, unit_id: &str, apps: &[(String, u64)]) -> Result<()> {
+        let list: Vec<Value> = apps.iter().map(|(g, v)| json!({ "appId": g, "internalVersionNumber": v })).collect();
+        let unit: u64 = unit_id.parse().context("unit id")?;
+        let r: Vec<Value> = Self::json(
+            self.post_json(&format!("{SERVICES}/express/appstore/rest/apps/installApps"), &json!({ "apps": list, "unitId": unit }))?,
+            "install apps",
+        )?;
+        for s in &r {
+            if s["status"].as_i64() != Some(200) {
+                bail!("Garmin refused {}: status {}", s["appId"], s["status"]);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn messages(&self, unit_id: &str) -> Result<Vec<Message>> {
+        let v: Value = Self::json(self.get(&format!("{CONNECT}/device-service/devicemessage/messages?device_id={unit_id}"))?, "device messages")?;
+        Ok(serde_json::from_value(v["messages"].clone()).unwrap_or_default())
+    }
+
+    /// The file of a message; None when there is nothing to write.
+    pub fn download(&self, m: &MetaData) -> Result<Option<Vec<u8>>> {
+        let url = if m.absolute || m.message_url.starts_with("http") {
+            m.message_url.clone()
+        } else {
+            format!("{CONNECT}/{}", m.message_url.trim_start_matches('/'))
+        };
+        let r = self.headers(ureq::get(&url), "GET", &url, true).header("Accept", "application/octet-stream, application/json, */*").call();
+        match r {
+            Ok(mut r) if r.status() == 204 => {
+                let _ = r.body_mut().read_to_vec();
+                Ok(None)
+            }
+            Ok(mut r) => Ok(Some(r.body_mut().with_config().limit(256 << 20).read_to_vec()?)),
+            Err(ureq::Error::StatusCode(404)) => Ok(None),
+            Err(e) => Err(status_error(e, "download")),
+        }
+    }
+
+    /// Marks a message as received, so Garmin does not send it again.
+    pub fn ack(&self, message_id: u64) -> Result<()> {
+        let url = format!("{CONNECT}/device-service/devicemessage/message/{message_id}?status=received");
+        self.headers(ureq::post(&url), "POST", &url, true)
+            .header("X-HTTP-Method-Override", "PUT")
+            .send_empty()
+            .map_err(|e| status_error(e, "ack"))?;
+        Ok(())
+    }
+}
+
+/// An HTTP status from a Garmin service (401 means signing in again).
+#[derive(Debug)]
+pub struct HttpStatus(pub u16, pub String);
+
+impl std::fmt::Display for HttpStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            401 => write!(f, "{}: Garmin did not accept the sign-in, sign in again", self.1),
+            s => write!(f, "{}: HTTP {s}", self.1),
+        }
+    }
+}
+
+impl std::error::Error for HttpStatus {}
+
+fn status_error(e: ureq::Error, what: &str) -> anyhow::Error {
+    let what = what.split('?').next().unwrap_or(what).to_string();
+    match e {
+        ureq::Error::StatusCode(s) => HttpStatus(s, what).into(),
+        e => anyhow::Error::from(e).context(what),
+    }
+}
+
+/// Where the token is kept: GarminSyncData/garmin-auth.bin, encrypted with
+/// Windows DPAPI for the current user, so a copy of the folder does not carry
+/// a usable token to another account or PC.
+fn auth_file() -> Result<std::path::PathBuf> {
+    Ok(crate::paths::data_dir()?.join("garmin-auth.bin"))
+}
+
+pub fn load_auth() -> Option<Auth> {
+    let b = std::fs::read(auth_file().ok()?).ok()?;
+    serde_json::from_slice(&unprotect(&b).ok()?).ok()
+}
+
+pub fn save_auth(a: &Auth) -> Result<()> {
+    std::fs::write(auth_file()?, protect(&serde_json::to_vec(a)?)?).context("garmin-auth.bin")
+}
+
+pub fn sign_out() -> Result<()> {
+    match std::fs::remove_file(auth_file()?) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(windows)]
+fn dpapi(data: &[u8], encrypt: bool) -> Result<Vec<u8>> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Cryptography::*;
+    let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut u8 };
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if encrypt {
+            CryptProtectData(&input, windows::core::w!("GarminSync"), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)?;
+        } else {
+            CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out)?;
+        }
+        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(out.pbData as _)));
+        Ok(v)
+    }
+}
+
+#[cfg(windows)]
+fn protect(b: &[u8]) -> Result<Vec<u8>> {
+    dpapi(b, true)
+}
+
+#[cfg(windows)]
+fn unprotect(b: &[u8]) -> Result<Vec<u8>> {
+    dpapi(b, false)
+}
+
+#[cfg(not(windows))]
+fn protect(_: &[u8]) -> Result<Vec<u8>> {
+    bail!("the sign-in is kept only on Windows (DPAPI)")
+}
+
+#[cfg(not(windows))]
+fn unprotect(_: &[u8]) -> Result<Vec<u8>> {
+    bail!("the sign-in is kept only on Windows (DPAPI)")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signs_the_rfc5849_example() {
+        // RFC 5849 section 1.2 (the photos.example.net request).
+        let h = oauth_header(
+            "GET",
+            "http://photos.example.net/photos?file=vacation.jpg&size=original",
+            &[],
+            ("dpf43f3p2l4k3l03", "kd94hf93k423kf44"),
+            Some(("nnch734d00sl2jdk", "pfkkdhi9sl3r4s00")),
+            "kllo9940pd9333jh",
+            1191242096,
+        );
+        assert!(h.contains("oauth_signature=\"tR3%2BTy81lMeYAr%2FFid0kMTYa%2FWM%3D\""), "{h}");
+    }
+
+    #[test]
+    fn finds_the_ticket_and_its_service() {
+        let mut w = TicketWatch::default();
+        assert!(w.navigated("https://sso.garmin.com/mobile/sso/en_GB/sign-in?clientId=X&service=https%3A%2F%2Fa.example%2Fdone").is_none());
+        let (t, s) = w.navigated("https://a.example/done?ticket=ST-123-abc").unwrap();
+        assert_eq!((t.as_str(), s.as_str()), ("ST-123-abc", "https://a.example/done"));
+        assert!(w.navigated("https://a.example/done?ticket=ST-123-abc").is_none());
+        let mut w = TicketWatch::default();
+        let (_, s) = w.navigated("https://b.example/end?x=1&ticket=ST-9").unwrap();
+        assert_eq!(s, "https://b.example/end?x=1");
+    }
+
+    #[test]
+    fn formats_app_guids() {
+        assert_eq!(app_guid("4FE33CE0112233445566778899AABBCC"), "4fe33ce0-1122-3344-5566-778899aabbcc");
+        assert!(is_builtin("C0FFEE15600D200A0000000000000000"));
+        assert_eq!(decode("a%2Fb+c"), "a/b c");
+    }
+}

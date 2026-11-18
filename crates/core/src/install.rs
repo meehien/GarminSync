@@ -192,3 +192,48 @@ pub fn remove_map(dev: &Device, check: &Check, key: &str) -> Result<Vec<String>>
     }
     Ok(gone)
 }
+
+/// Updates Connect IQ store apps the way Express does it: Garmin is asked to
+/// send the versions (installApps), the files then wait in Connect's device
+/// message queue, and each is written to the folder the watch's XML gives
+/// for its data type under a new name of 8 hex digits and acknowledged. An
+/// updated app keeps its IN.BIN entry, so IN.BIN is not touched. `apps` are
+/// (store GUID, version). Returns the names written.
+pub fn update_apps(
+    dev: &Device,
+    conn: &crate::connect::Connect,
+    xml: &crate::device_xml::DeviceXml,
+    apps: &[(String, u64)],
+    progress: &mut dyn FnMut(Progress),
+) -> Result<Vec<String>> {
+    use md5::{Digest, Md5};
+    conn.iq_install(&xml.unit_id, apps)?;
+    let wanted = |id: &str| apps.iter().any(|(g, _)| g.eq_ignore_ascii_case(id));
+    let mut written = Vec::new();
+    let mut done: Vec<String> = Vec::new();
+    for m in conn.messages(&xml.unit_id)? {
+        let Some(meta) = &m.meta_data else { continue };
+        let Some(app) = meta.app_details.as_ref().map(|a| a.id.clone()) else { continue };
+        if m.message_type == "software-update" || !wanted(&app) || done.iter().any(|d| d.eq_ignore_ascii_case(&app)) {
+            continue;
+        }
+        let Some(t) = xml.input(&m.device_xml_data_type) else { continue };
+        let part = app.as_str();
+        if let Some(bytes) = conn.download(meta)? {
+            let mut h = Md5::new();
+            h.update(format!("{:?}{}{part}", std::time::SystemTime::now(), m.message_id));
+            let name = format!("{}.{}", hex::encode_upper(&h.finalize()[..4]), t.extension);
+            let total = bytes.len() as u64;
+            dev.replace_file(&t.path, &name, total, &mut &bytes[..], &mut |d| progress(Progress::Transfer { part, done: d, total }))?;
+            written.push(format!("{}/{name}", t.path));
+        }
+        conn.ack(m.message_id)?;
+        progress(Progress::Installed { part });
+        done.push(app);
+    }
+    let missing: Vec<&str> = apps.iter().map(|(g, _)| g.as_str()).filter(|g| !done.iter().any(|d| d.eq_ignore_ascii_case(g))).collect();
+    if !missing.is_empty() {
+        bail!("Garmin has not put {} in the watch's queue yet; check again in a moment", missing.join(", "));
+    }
+    Ok(written)
+}

@@ -33,6 +33,7 @@
   let showActivities = $state(false);
   let showSettings = $state(false);
   let keys = $state(null);
+  let account = $state(null);
   let keysEdit = $state(false);
   let keysShow = $state(false);
 
@@ -58,6 +59,10 @@
   // (and updates GarminDevice.xml) only once it is disconnected, so until then
   // a check still reports the old state. Keyed "<device id>|<offer key>".
   let pending = $state({});
+  // The map whose details are open, and the coverage images loaded so far.
+  let openMap = $state(null);
+  let previews = $state({});
+  let bigPreview = $state(false);
   const pend = (o) => pending[`${selected}|${o.key}`];
   let updatesOnly = $derived(upd ? upd.offers.filter((o) => o.action === "Update" && !pend(o)) : []);
   let garminMaps = $derived(upd ? upd.offers.filter((o) => o.map && (o.action === "Update" || o.action === "Reinstall")) : []);
@@ -199,6 +204,36 @@
     loadMaps();
   }
 
+  async function toggleMap(o) {
+    openMap = openMap === o.key ? null : o.key;
+    if (openMap && o.info?.preview_url && !previews[o.key]) {
+      try {
+        previews[o.key] = await invoke("map_preview", { url: o.info.preview_url });
+      } catch (e) {
+        previews[o.key] = "";
+        note("map preview: " + e);
+      }
+    }
+  }
+
+  // Names for the kinds of files a map is made of; kinds not listed keep
+  // Garmin's name.
+  const partNames = {
+    PreProgrammedNamedMaps: "map",
+    SubRegionDEMMaps: "elevation",
+    TopoActiveInstaSearch: "search index",
+    Etyp: "element types",
+    BaseMaps: "base map",
+  };
+  const sources = { osm: "OpenStreetMap", software_map_download: "Garmin" };
+  function mapHint(o) {
+    if (/ski/i.test(o.name)) return "Ski runs and lifts, used by the ski activities.";
+    if (o.info?.kind === "Golf") return "Golf course maps for the golf activity.";
+    if (o.info?.kind === "Base maps") return "The world map the watch always shows under the others. Garmin does not let it be removed.";
+    if (o.info?.kind === "TopoActive") return "Topographic map with roads, trails and elevation for navigation and routing in this region. The watch only needs the regions you go to, so install one before a trip and remove it after if space is short.";
+    return "";
+  }
+
   async function removeGarminMap(o) {
     if (!(await ask(`Remove ${o.name} (${fmtSize(o.size)}) from the watch? It can be installed again from this tab.`, { title: "GarminSync", kind: "warning" }))) return;
     error = "";
@@ -329,6 +364,26 @@
     }
   }
 
+  async function signIn() {
+    try {
+      await invoke("sign_in");
+      outputOpen = true;
+      note("sign-in window opened");
+    } catch (e) {
+      fail(e, "sign-in");
+    }
+  }
+
+  async function signOut() {
+    try {
+      await invoke("sign_out");
+      account = null;
+      note("signed out of Garmin");
+    } catch (e) {
+      fail(e, "sign-out");
+    }
+  }
+
   async function saveKeys() {
     try {
       await invoke("set_keys", { keys });
@@ -369,6 +424,25 @@
   /// Installs offers. Maps are large and change what is on the watch, so
   /// they are confirmed first.
   async function installOffers(list) {
+    const appsIn = list.filter((o) => o.key.startsWith("app:"));
+    if (appsIn.length) {
+      // Connect IQ updates come through Garmin Connect, so the watch has to be
+      // registered to the account; asked each time it is not.
+      try {
+        if (!(await invoke("device_registered", { id: selected }))) {
+          if (!(await ask(`This watch is not registered to ${account?.user ?? "your Garmin account"} in Garmin Connect. App updates come through Connect, so it has to be. Register it now?`, { title: "GarminSync", kind: "info" }))) {
+            list = list.filter((o) => !o.key.startsWith("app:"));
+            if (!list.length) return;
+          } else {
+            await invoke("register_device", { id: selected });
+            note("watch registered to " + (account?.user ?? "the Garmin account"));
+          }
+        }
+      } catch (e) {
+        fail(e, "registration");
+        return;
+      }
+    }
     const mapsIn = list.filter((o) => o.map);
     if (mapsIn.length) {
       if (!keys?.download_salt) {
@@ -466,14 +540,25 @@
       }
       settings = await invoke("get_settings");
       loadKeys();
+      account = await invoke("account");
       maximized = await win.isMaximized();
       await refresh();
     })();
     const subs = [
       listen("devices", (e) => setDevices(e.payload)),
       listen("apps", () => scanApps()),
+      listen("account", (e) => {
+        if (e.payload.error) fail(e.payload.error, "sign-in");
+        else {
+          account = e.payload;
+          note(`signed in to Garmin as ${account.user}`);
+          check();
+        }
+      }),
       listen("progress", (e) => {
         const p = e.payload;
+        // The sign-in window's pages go to the output only (host and path).
+        if (p.job === "sign-in") return note("sign-in page: " + p.part);
         busy = p;
         if (p.stage === "installed") note("installed " + p.part);
         if (p.stage === "error") note(p.message);
@@ -558,6 +643,16 @@
           <div class="row2"><div><div class="t">Settings and downloads</div><div class="s mono">{dataDir}</div></div></div>
         </div>
         <p class="muted small">GarminSync is portable: everything it keeps is in that folder next to the program. Copy the folder to move it.</p>
+        <div class="sect">
+          <h2>Garmin account</h2>
+          {#if account}<button class="btn" onclick={signOut}>Sign out</button>{:else}<button class="btn primary" onclick={signIn}>Sign in…</button>{/if}
+        </div>
+        <div class="list">
+          <div class="row2"><div class="grow">
+            <div class="t">{account ? account.user : "Not signed in"}</div>
+            <div class="s">{account ? `Signed in ${fmtDay(account.at)}. Needed for Connect IQ app updates.` : "Signing in opens Garmin's own sign-in page in a window. GarminSync keeps only the token it gives, encrypted for your Windows account, in GarminSyncData."}</div>
+          </div></div>
+        </div>
         <div class="sect">
           <h2>Garmin service keys</h2>
           <div class="actions">
@@ -648,6 +743,7 @@
             {:else}
               <div class="emptybox ok">Everything on the watch is current: software and maps.</div>
             {/if}
+            {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>{/if}
             {#if upd.maps !== "universal"}
               <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
             {/if}
@@ -867,11 +963,11 @@
 
 {#snippet offerRow(o, button)}
   <div class="row">
-    <span class:accent={o.action === "Update" && !pend(o)}><Icon name={o.map ? "map" : "update"} size={18} /></span>
+    <span class:accent={o.action === "Update" && !pend(o)}><Icon name={o.map ? "map" : o.key.startsWith("app:") ? "apps" : "update"} size={18} /></span>
     <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.part, fmtSize(o.size)].join(" · ")}</div>
       {#if o.notes.length}<div class="s">{o.notes.slice(0, 3).join(" ")}</div>{/if}</div>
     {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
-    {:else}<span class="chip" class:info={o.action === "Update"}>{o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
+    {:else}<span class="chip" class:info={o.action === "Update"}>{o.key.startsWith("app:") ? `update to ${o.offered}` : o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
       {#if button}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.action === "Available" ? "Install" : "Reinstall"}</button>{/if}{/if}
   </div>
 {/snippet}
@@ -879,7 +975,9 @@
 {#snippet mapRow(o)}
   <div class="row">
     <span class:accent={o.action === "Update" && !pend(o)}><Icon name="map" size={18} /></span>
-    <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.installed ?? o.offered, fmtSize(o.size)].join(" · ")}</div></div>
+    <button class="grow linkish" aria-expanded={openMap === o.key} onclick={() => toggleMap(o)} title="Show what this map is">
+      <div class="t">{o.name}</div><div class="s mono">{[o.installed ?? o.offered, fmtSize(o.size), o.info?.region].filter(Boolean).join(" · ")}</div>
+    </button>
     {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
     {:else if o.action === "Available"}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>Install</button>
     {:else}
@@ -887,6 +985,18 @@
       {#if o.removable}<button class="btn" disabled={!!busy} onclick={() => removeGarminMap(o)}>Remove</button>{:else}<span class="chip" title="Garmin does not allow removing this map">built in</span>{/if}
     {/if}
   </div>
+  {#if openMap === o.key && o.info}
+    <div class="mapinfo">
+      {#if previews[o.key]}<button class="linkish thumb" class:big={bigPreview} onclick={() => (bigPreview = !bigPreview)} title={bigPreview ? "Smaller" : "Larger"}><img src={previews[o.key]} alt={`Area covered by ${o.name}`} /></button>
+      {:else if o.info.preview_url && previews[o.key] !== ""}<div class="muted small thumb">Loading the coverage…</div>{/if}
+      <div class="facts">
+        {#each [["Type", o.info.kind], ["Region", o.info.region], ["Version", o.installed && o.installed !== o.offered ? `${o.installed} on the watch, ${o.offered} offered` : o.offered], ["Size", fmtSize(o.size) + (o.action === "Available" && mapsFree != null ? (o.size > mapsFree ? " (more than the free space)" : ` (${fmtSize(mapsFree)} free)`) : "")], ["Contains", o.info.parts.map(([k, n]) => `${partNames[k] ?? k} ${fmtSize(n)}`).join(", ")], ["Data", o.info.source.split(", ").map((x) => sources[x] ?? x).join(", ")]].filter(([, v]) => v) as [k, v]}
+          <span class="k">{k}</span><span>{v}</span>
+        {/each}
+      </div>
+      {#if mapHint(o)}<p class="small muted">{mapHint(o)}</p>{/if}
+    </div>
+  {/if}
 {/snippet}
 
 <style>
@@ -967,6 +1077,16 @@
   .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
   .pick { cursor: pointer; }
+  .linkish { all: unset; cursor: pointer; flex: 1; min-width: 0; }
+  .linkish:hover .t { text-decoration: underline; }
+  .linkish:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .mapinfo { padding: 8px 12px 12px 42px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; align-items: start; }
+  .mapinfo .thumb { grid-column: 1; flex: none; }
+  .mapinfo .thumb.big { grid-column: 1 / -1; }
+  .mapinfo img { display: block; width: 100%; border-radius: 4px; border: 1px solid var(--line-2); }
+  .mapinfo .facts { grid-column: 2; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+  .mapinfo p { grid-column: 1 / -1; margin: 0; }
+  .mapinfo .k { color: var(--muted); }
   .keyinput { width: 100%; margin-top: 4px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 6px; }
   .fold { align-self: flex-start; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 0; }
   .fold:hover { color: var(--text); }

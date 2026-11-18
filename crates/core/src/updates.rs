@@ -114,6 +114,13 @@ pub struct UniversalMap {
     pub release: Release,
     #[serde(deserialize_with = "nd")]
     pub display_name: String,
+    /// TopoActive, Golf, Points of Interest, Base maps ...
+    #[serde(deserialize_with = "nd")]
+    pub map_type: String,
+    pub geographic_region: Option<Region>,
+    /// The licence texts; their names say where the data comes from.
+    #[serde(deserialize_with = "nd")]
+    pub eula_urls: Vec<String>,
     #[serde(deserialize_with = "nd")]
     pub files_to_remove: Vec<FileToRemove>,
     #[serde(deserialize_with = "nd")]
@@ -133,9 +140,18 @@ pub struct UniversalMap {
 #[serde(rename_all = "camelCase", default)]
 pub struct Release {
     #[serde(deserialize_with = "nd")]
+    pub product_group_name: String,
+    #[serde(deserialize_with = "nd")]
     pub product_group_code: String,
     pub major_version: u32,
     pub minor_version: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Region {
+    #[serde(deserialize_with = "nd")]
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -154,6 +170,9 @@ pub struct InstallOption {
     /// Sent back unchanged to activate the map.
     pub identifier: Value,
     pub is_preferred: bool,
+    /// An image of the area the map covers.
+    #[serde(deserialize_with = "nd")]
+    pub preview_url: String,
     #[serde(deserialize_with = "nd")]
     pub files: Vec<Content>,
 }
@@ -166,6 +185,10 @@ pub struct Content {
     /// Path on the watch's internal storage, e.g. Garmin/gmapbmap.img.
     #[serde(deserialize_with = "nd")]
     pub file_name: String,
+    /// What the file is, e.g. PreProgrammedNamedMaps (the map itself),
+    /// SubRegionDEMMaps (elevation), TopoActiveInstaSearch (search index).
+    #[serde(deserialize_with = "nd")]
+    pub data_type: String,
     #[serde(deserialize_with = "nd")]
     pub deliverable_options: Vec<DeliverableOption>,
 }
@@ -285,6 +308,23 @@ pub struct Remote {
     pub urls: Vec<String>,
     pub md5: String,
     pub size: u64,
+}
+
+/// Standard base64 with padding.
+pub fn base64_encode(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Decodes standard base64 (as the map service sends MD5s and unlocks).
@@ -415,6 +455,41 @@ pub struct Offer {
     pub notes: Vec<String>,
     /// A map on the watch which may be removed.
     pub removable: bool,
+    /// What the map service says about a map.
+    pub info: Option<MapInfo>,
+}
+
+/// What the map service says about a map, to choose which to install.
+#[derive(Debug, Clone, Serialize)]
+pub struct MapInfo {
+    pub kind: String,
+    pub region: String,
+    pub product: String,
+    /// The files with their data type and size.
+    pub parts: Vec<(String, u64)>,
+    pub preview_url: String,
+    /// Where the data comes from, from the licence's file name (e.g. osm).
+    pub source: String,
+}
+
+impl UniversalMap {
+    pub fn info(&self) -> MapInfo {
+        let files = self.files().unwrap_or_default();
+        MapInfo {
+            kind: self.map_type.clone(),
+            region: self.geographic_region.as_ref().map(|r| r.title.clone()).unwrap_or_default(),
+            product: self.release.product_group_name.clone(),
+            parts: files.iter().map(|(c, r)| (c.data_type.clone(), r.size)).collect(),
+            preview_url: self.option().map(|o| o.preview_url.clone()).unwrap_or_default(),
+            source: self
+                .eula_urls
+                .iter()
+                .filter_map(|u| u.rsplit('/').next())
+                .map(|f| f.trim_end_matches(".txt").trim_end_matches("_english").to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
 }
 
 /// What the services offer a watch.
@@ -475,6 +550,7 @@ impl Check {
                     target: if d.is_empty() { f } else { format!("{d}/{f}") },
                     notes: u.release_notes.iter().flat_map(|n| n.change_log.clone()).collect(),
                     removable: false,
+                    info: None,
                 }
             })
             .collect();
@@ -490,6 +566,7 @@ impl Check {
             target: m.files().map(|f| f.iter().map(|(c, _)| c.file_name.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
             notes: vec![],
             removable: action != Action::Available && m.can_uninstall,
+            info: Some(m.info()),
         };
         for m in &self.maps {
             match (m.installation_state, m.is_reinstall) {
@@ -636,6 +713,7 @@ mod tests {
     fn decodes_base64() {
         assert_eq!(hex::encode(base64("1ycfcokOgTWhTaQIoLP2bQ==").unwrap()), "d7271f72890e8135a14da408a0b3f66d");
         assert_eq!(base64("TWE=").unwrap(), b"Ma");
+        assert_eq!(base64_encode(b"Ma"), "TWE=");
         assert!(base64("a!").is_err());
     }
 

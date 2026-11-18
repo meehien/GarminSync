@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use garminsync_core::device_xml::DeviceXml;
 use garminsync_core::mtp;
-use garminsync_core::{ciq, paths, updates};
+use garminsync_core::{ciq, connect, paths, updates};
 
 #[derive(Serialize, Clone)]
 struct Devices {
@@ -56,6 +56,62 @@ struct UpdateList {
     /// "universal", or the service's map type when GarminSync can not update
     /// this watch's maps yet.
     maps: String,
+    /// Why the Connect IQ apps were not checked (not signed in, or the
+    /// error), empty when they were.
+    apps_note: String,
+}
+
+fn lang_of(st: &State<'_, AppState>) -> String {
+    st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into())
+}
+
+/// The signed-in Connect client, or why there is none.
+fn connect(lang: &str) -> Result<connect::Connect, String> {
+    let keys = garminsync_core::keys::load();
+    if !keys.has_oauth() {
+        return Err("Garmin's service keys are missing: import them in Settings".into());
+    }
+    let auth = connect::load_auth().ok_or("not signed in to Garmin (Settings)")?;
+    Ok(connect::Connect::new(&keys, &auth, lang))
+}
+
+/// The installed Connect IQ store apps (UUID hex, OUT.BIN version, name).
+fn store_apps(dev: &mtp::Device) -> Result<Vec<(String, u64, String)>, String> {
+    let out = dev.read_path("GARMIN/Apps/OUT.BIN").map_err(err)?;
+    Ok(garminsync_core::installed::entries(&out)
+        .map_err(err)?
+        .into_iter()
+        .filter(|e| e.ciq && !connect::is_builtin(&e.uuid))
+        .map(|e| (e.uuid, e.version, e.name))
+        .collect())
+}
+
+/// Newer versions of the watch's store apps, as offers.
+fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<Vec<updates::Offer>, String> {
+    let conn = connect(lang)?;
+    let apps = store_apps(dev)?;
+    let list: Vec<(String, u64)> = apps.iter().map(|(u, v, _)| (u.clone(), *v)).collect();
+    let items = conn.iq_updates(&xml.part_number, &list).map_err(err)?;
+    Ok(items
+        .into_iter()
+        .filter_map(|i| {
+            let (_, v, name) = apps.iter().find(|(u, _, _)| connect::app_guid(u) == i.app_id.to_ascii_lowercase())?;
+            (i.latest_internal_version_number != 0 && i.latest_internal_version_number != *v).then(|| updates::Offer {
+                key: format!("app:{}", i.app_id.to_ascii_lowercase()),
+                map: false,
+                name: if i.name.is_empty() { name.clone() } else { i.name.clone() },
+                part: "Connect IQ".into(),
+                installed: Some(v.to_string()),
+                offered: i.latest_version_name.clone(),
+                action: updates::Action::Update,
+                size: i.size,
+                target: String::new(),
+                notes: if i.permissions_changed { vec!["This version asks for new permissions.".into()] } else { vec![] },
+                removable: false,
+                info: None,
+            })
+        })
+        .collect())
 }
 
 #[derive(Serialize, Clone)]
@@ -257,9 +313,133 @@ fn check_for(id: &str, language: &str, write: bool) -> Result<(mtp::Device, upda
 async fn check_updates(st: State<'_, AppState>, id: String) -> Result<UpdateList, String> {
     let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
     tauri::async_runtime::spawn_blocking(move || {
-        let (_, _, c) = check_for(&id, &lang, false)?;
+        let (dev, _, c) = check_for(&id, &lang, false)?;
         let maps = if c.maps.is_empty() && c.map_reinstalls.is_empty() { c.map_type.clone() } else { "universal".into() };
-        Ok(UpdateList { offers: c.offers(), maps })
+        let mut offers = c.offers();
+        let apps_note = match app_offers(&dev, &c.xml, &lang) {
+            Ok(a) => {
+                offers.extend(a);
+                String::new()
+            }
+            Err(e) => e,
+        };
+        Ok(UpdateList { offers, maps, apps_note })
+    })
+    .await
+    .map_err(err)?
+}
+
+#[derive(Serialize)]
+struct Account {
+    user: String,
+    at: u64,
+}
+
+#[tauri::command]
+fn account() -> Option<Account> {
+    connect::load_auth().map(|a| Account { user: a.user, at: a.at })
+}
+
+#[tauri::command]
+fn sign_out() -> Result<(), String> {
+    connect::sign_out().map_err(err)
+}
+
+/// Opens Garmin's sign-in page in its own window, with a new browser profile
+/// each time (Express also clears its cookies first). The page's navigations
+/// give the service ticket, which is traded for the Connect token; the
+/// window then closes and "account" reports the result.
+#[tauri::command]
+fn sign_in(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("sso") {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let lang = lang_of(&st);
+    let keys = garminsync_core::keys::load();
+    if !keys.has_oauth() {
+        return Err("Garmin's service keys are missing: import them in Settings first.".into());
+    }
+    let profile = paths::data_dir().map_err(err)?.join("webview-sso");
+    let _ = std::fs::remove_dir_all(&profile);
+    let url: tauri::Url = connect::sign_in_url(&lang).parse().map_err(err)?;
+    let watch = Mutex::new(connect::TicketWatch::default());
+    let h = app.clone();
+    tauri::WebviewWindowBuilder::new(&app, "sso", tauri::WebviewUrl::External(url))
+        .title("Sign in to Garmin")
+        .inner_size(460.0, 760.0)
+        .data_directory(profile)
+        .on_navigation(move |u| {
+            // Only host and path go to the log: the query holds the ticket.
+            emit(&h, "sign-in", "page", &format!("{}{}", u.host_str().unwrap_or(""), u.path()), 0, 0, "");
+            if let Some((ticket, service)) = watch.lock().unwrap().navigated(u.as_str()) {
+                let (h, keys, lang) = (h.clone(), keys.clone(), lang.clone());
+                std::thread::spawn(move || {
+                    let r = connect::Connect::sign_in(&keys, &ticket, &service, &lang).and_then(|a| connect::save_auth(&a).map(|_| a));
+                    if let Some(w) = h.get_webview_window("sso") {
+                        let _ = w.close();
+                    }
+                    let _ = match r {
+                        Ok(a) => h.emit("account", serde_json::json!({ "user": a.user, "at": a.at })),
+                        Err(e) => h.emit("account", serde_json::json!({ "error": format!("{e:#}") })),
+                    };
+                });
+            }
+            true
+        })
+        .build()
+        .map_err(err)?;
+    Ok(())
+}
+
+/// Whether the watch is registered to the signed-in account in Connect.
+#[tauri::command]
+async fn device_registered(st: State<'_, AppState>, id: String) -> Result<bool, String> {
+    let lang = lang_of(&st);
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let x = read_xml(&dev, &id)?;
+        connect(&lang)?.registered(&x.unit_id).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Registers the watch to the signed-in account (asked each time).
+#[tauri::command]
+async fn register_device(st: State<'_, AppState>, id: String) -> Result<(), String> {
+    let lang = lang_of(&st);
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let x = read_xml(&dev, &id)?;
+        connect(&lang)?.register(&x.raw).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// A map's coverage image as a data URL, downloaded once into
+/// GarminSyncData/cache/previews.
+#[tauri::command]
+async fn map_preview(url: String) -> Result<String, String> {
+    use md5::{Digest, Md5};
+    tauri::async_runtime::spawn_blocking(move || {
+        if !url.starts_with("https://download.garmin.com/") {
+            return Err("not a Garmin preview".to_string());
+        }
+        let ext = if url.to_ascii_lowercase().ends_with(".jpg") || url.to_ascii_lowercase().ends_with(".jpeg") { "jpeg" } else { "png" };
+        let dir = paths::cache_dir().map_err(err)?.join("previews");
+        let file = dir.join(format!("{}.{ext}", hex::encode(Md5::digest(url.as_bytes()))));
+        let bytes = match std::fs::read(&file) {
+            Ok(b) => b,
+            Err(_) => {
+                let b = ureq::get(&url).call().map_err(err)?.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(err)?;
+                std::fs::create_dir_all(&dir).map_err(err)?;
+                std::fs::write(&file, &b).map_err(err)?;
+                b
+            }
+        };
+        Ok(format!("data:image/{ext};base64,{}", updates::base64_encode(&bytes)))
     })
     .await
     .map_err(err)?
@@ -291,12 +471,26 @@ async fn install(app: AppHandle, st: State<'_, AppState>, id: String, keys: Vec<
             return Err("Map downloads need Garmin's service keys: import them in Settings first.".to_string());
         }
         let (dev, svc, check) = check_for(&id, &lang, true)?;
-        install(&dev, &svc, &check, &keys, &salt, &mut |p| match p {
+        let mut progress = |p: P| match p {
             P::Download { part, done, total } => emit(&app, "install", "download", part, done, total, ""),
             P::Transfer { part, done, total } => emit(&app, "install", "transfer", part, done, total, ""),
             P::Installed { part } => emit(&app, "install", "installed", part, 1, 1, ""),
-        })
-        .map_err(err)?;
+        };
+        install(&dev, &svc, &check, &keys, &salt, &mut progress).map_err(err)?;
+        // Store apps: the versions to ask for come from the store's update check.
+        let apps: Vec<&String> = keys.iter().filter(|k| k.starts_with("app:")).collect();
+        if !apps.is_empty() {
+            let conn = connect(&lang)?;
+            let installed: Vec<(String, u64)> = store_apps(&dev)?.into_iter().map(|(u, v, _)| (u, v)).collect();
+            let latest: Vec<(String, u64)> = conn
+                .iq_updates(&check.xml.part_number, &installed)
+                .map_err(err)?
+                .into_iter()
+                .map(|i| (i.app_id.to_ascii_lowercase(), i.latest_internal_version_number))
+                .filter(|(g, _)| apps.iter().any(|k| k.as_str() == format!("app:{g}")))
+                .collect();
+            garminsync_core::install::update_apps(&dev, &conn, &check.xml, &latest, &mut progress).map_err(err)?;
+        }
         emit(&app, "install", "done", "", 1, 1, "Disconnect the watch: it installs system software after that.");
         Ok(())
     })
@@ -966,6 +1160,12 @@ fn main() {
             check_updates,
             install,
             remove_map,
+            map_preview,
+            account,
+            sign_in,
+            sign_out,
+            device_registered,
+            register_device,
             backup,
             scan_apps,
             install_app,

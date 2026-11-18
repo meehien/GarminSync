@@ -35,6 +35,24 @@ pub struct Part {
     pub file_name: String,
 }
 
+/// Where the watch takes or gives one kind of file (a DataType of the XML).
+#[derive(Debug, Clone)]
+pub struct DataType {
+    pub name: String,
+    /// "/" separated, as the XML gives it (e.g. GARMIN/APPS).
+    pub path: String,
+    pub base_name: String,
+    pub extension: String,
+    /// InputToUnit, OutputFromUnit or InputOutput.
+    pub direction: String,
+}
+
+impl DataType {
+    pub fn to_unit(&self) -> bool {
+        self.direction == "InputToUnit" || self.direction == "InputOutput"
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DeviceXml {
     pub part_number: String,
@@ -42,6 +60,7 @@ pub struct DeviceXml {
     pub description: String,
     pub unit_id: String,
     pub parts: Vec<Part>,
+    pub data_types: Vec<DataType>,
     /// The document as read from the device: the update request sends it unchanged.
     pub raw: String,
 }
@@ -70,7 +89,37 @@ struct XModel {
 #[serde(rename_all = "PascalCase")]
 struct XMsm {
     #[serde(default)]
+    data_type: Vec<XDataType>,
+    #[serde(default)]
     update_file: Vec<XUpdateFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct XDataType {
+    name: String,
+    #[serde(default)]
+    file: Vec<XFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct XFile {
+    #[serde(default)]
+    location: Option<XLocation>,
+    #[serde(default)]
+    transfer_direction: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase")]
+struct XLocation {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    base_name: String,
+    #[serde(default)]
+    file_extension: String,
 }
 
 #[derive(Deserialize)]
@@ -95,10 +144,23 @@ struct XVersion {
 impl DeviceXml {
     pub fn parse(raw: &str) -> Result<DeviceXml> {
         let d: XDevice = quick_xml::de::from_str(raw).context("GarminDevice.xml")?;
-        let parts = d
-            .mass_storage_mode
-            .map(|m| m.update_file)
-            .unwrap_or_default()
+        let (types, files) = d.mass_storage_mode.map(|m| (m.data_type, m.update_file)).unwrap_or_default();
+        let data_types = types
+            .into_iter()
+            .flat_map(|t| {
+                t.file.into_iter().map(move |f| {
+                    let l = f.location.unwrap_or_default();
+                    DataType {
+                        name: t.name.clone(),
+                        path: l.path.replace('\\', "/"),
+                        base_name: l.base_name,
+                        extension: l.file_extension,
+                        direction: f.transfer_direction,
+                    }
+                })
+            })
+            .collect();
+        let parts = files
             .into_iter()
             .map(|u| Part {
                 part_number: u.part_number,
@@ -115,8 +177,14 @@ impl DeviceXml {
             description: d.model.description,
             unit_id: d.id,
             parts,
+            data_types,
             raw: raw.to_string(),
         })
+    }
+
+    /// Where files of this data type go on the watch.
+    pub fn input(&self, name: &str) -> Option<&DataType> {
+        self.data_types.iter().find(|t| t.name == name && t.to_unit())
     }
 
     pub fn part(&self, part_number: &str) -> Option<&Part> {
@@ -134,6 +202,8 @@ mod tests {
   <Id>1234567890</Id>
   <MassStorageMode>
     <DataType><Name>FIT_TYPE_4</Name></DataType>
+    <DataType><Name>IQAppsConfiguration</Name><File><Location><Path>GARMIN/APPS</Path><BaseName>OUT</BaseName><FileExtension>BIN</FileExtension></Location><TransferDirection>OutputFromUnit</TransferDirection></File><File><Location><Path>GARMIN/APPS</Path><BaseName>IN</BaseName><FileExtension>BIN</FileExtension></Location><TransferDirection>InputToUnit</TransferDirection></File></DataType>
+    <DataType><Name>IQWatchApps</Name><File><Location><Path>GARMIN\APPS\MEDIA</Path><FileExtension>PRG</FileExtension></Location><TransferDirection>InputOutput</TransferDirection></File></DataType>
     <UpdateFile><PartNumber>006-B9999-00</PartNumber><Version><Major>6</Major><Minor>74</Minor></Version><Path>Garmin</Path><FileName>GUPDATE.GCD</FileName></UpdateFile>
     <UpdateFile><PartNumber>006-D1111-02</PartNumber><Version><Major>1</Major><Minor>2</Minor></Version><Path>Garmin\RemoteSW</Path><FileName>x.zip</FileName></UpdateFile>
     <UpdateFile><PartNumber>006-DA389-00</PartNumber><Version><Major>0</Major><Minor>19</Minor></Version></UpdateFile>
@@ -150,6 +220,9 @@ mod tests {
         assert_eq!(d.parts[1].path, "Garmin/RemoteSW");
         assert_eq!(d.parts[1].version, Some(Version { major: 1, minor: 2 }));
         assert_eq!(d.parts[2].path, "");
+        assert_eq!(d.input("IQAppsConfiguration").map(|t| t.base_name.as_str()), Some("IN"));
+        assert_eq!(d.input("IQWatchApps").map(|t| (t.path.as_str(), t.extension.as_str())), Some(("GARMIN/APPS/MEDIA", "PRG")));
+        assert!(d.input("FIT_TYPE_4").is_none());
     }
 
     #[test]

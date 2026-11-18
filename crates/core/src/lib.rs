@@ -2,6 +2,7 @@
 
 pub mod cache;
 pub mod ciq;
+pub mod connect;
 pub mod device_xml;
 pub mod dotnet;
 pub mod filter;
