@@ -69,6 +69,9 @@ enum Cmd {
         #[arg(long)]
         system: bool,
     },
+    /// Print the watches every time Windows reports a device change, until
+    /// Ctrl+C (the same notification code the app uses).
+    Watch,
     /// Write, replace, read back and delete a file in GARMIN/GarminSync-test.
     WriteTest {
         #[arg(long)]
@@ -242,6 +245,21 @@ fn run(cmd: Cmd) -> Result<()> {
                 let _ = writeln!(logf, "{s}");
             };
             dump::dump(&dev, &out, &dump::Options { skip_existing: resume, system_only: system }, &mut log)?;
+        }
+        Cmd::Watch => {
+            let print = || match mtp::devices() {
+                Ok(d) => {
+                    let names: Vec<String> = d.iter().filter(|d| d.id.to_lowercase().contains("vid_091e")).map(|d| d.name.clone()).collect();
+                    println!("devices: {} watch(es) {:?}, {} in Garmin mode", names.len(), names, mtp::garmin_mode_count());
+                    let _ = std::io::stdout().flush();
+                }
+                Err(e) => println!("devices: error {e:#}"),
+            };
+            print();
+            let _w = mtp::watch_devices(print)?;
+            loop {
+                std::thread::park();
+            }
         }
         Cmd::WriteTest { device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, true)?;

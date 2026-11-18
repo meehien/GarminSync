@@ -9,7 +9,7 @@ One row per feature, with the issue and branch it came from.
 | Firmware download without the watch (`fetch`) | done, fenix 9 Pro 6.74 bundle | #1 | feat/1-updates-backup-app |
 | Backup over MTP, full or Garmin system files only, with a manifest of every file's properties | done, fenix 9 Pro | #1 | feat/1-updates-backup-app |
 | Portable app (GarminSyncData next to the exe, WebView2 profile included) | done, checked on Windows 11 | #1 | feat/1-updates-backup-app |
-| Device list from Windows notifications, hint for watches in Garmin USB mode | done | #1 | feat/1-updates-backup-app |
+| Device list from Windows notifications, hint for watches in Garmin USB mode | done; crash on every device change fixed, tested with replugs (`GarminSync-cli watch`) | #1, #2 | feat/1-updates-backup-app, fix/2-device-change-crash |
 | Activity sync with Garmin Connect | planned | | |
 | Map updates | planned | | |
 | fenix 6 Pro | not tested yet | | |

@@ -455,11 +455,16 @@ pub fn garmin_mode_count() -> usize {
     }
 }
 
-/// Calls `on_change` whenever an MTP or Garmin-mode device arrives or leaves,
-/// from a Windows thread, for as long as the returned guard lives.
+/// Calls `on_change` on a thread of its own whenever an MTP or Garmin-mode
+/// device arrives or leaves, for as long as the returned guard lives.
+/// Windows' callback only sends a signal, because Microsoft asks for these
+/// callbacks to return quickly. The thread takes all signals that arrived
+/// together before it calls `on_change` once, so a mode change (several
+/// events in a row) gives one refresh.
 pub struct DeviceWatch {
     handles: Vec<windows::Win32::Devices::DeviceAndDriverInstallation::HCMNOTIFICATION>,
-    _ctx: Box<Box<dyn Fn() + Send + Sync>>,
+    // Windows holds the address of this sender until the handles are unregistered.
+    _tx: Box<std::sync::mpsc::Sender<()>>,
 }
 
 unsafe impl Send for DeviceWatch {}
@@ -467,6 +472,8 @@ unsafe impl Send for DeviceWatch {}
 impl Drop for DeviceWatch {
     fn drop(&mut self) {
         use windows::Win32::Devices::DeviceAndDriverInstallation::CM_Unregister_Notification;
+        // Unregister first: after this no callback can use the sender, which
+        // is dropped with the struct and ends the thread.
         for h in self.handles.drain(..) {
             unsafe {
                 let _ = CM_Unregister_Notification(h);
@@ -475,7 +482,8 @@ impl Drop for DeviceWatch {
     }
 }
 
-pub fn watch_devices(on_change: impl Fn() + Send + Sync + 'static) -> Result<DeviceWatch> {
+pub fn watch_devices(on_change: impl Fn() + Send + 'static) -> Result<DeviceWatch> {
+    use std::sync::mpsc::{Sender, channel};
     use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 
     unsafe extern "system" fn cb(
@@ -486,13 +494,22 @@ pub fn watch_devices(on_change: impl Fn() + Send + Sync + 'static) -> Result<Dev
         _size: u32,
     ) -> u32 {
         if action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL || action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL {
-            let f = unsafe { &*(ctx as *const Box<dyn Fn() + Send + Sync>) };
-            f();
+            // ctx is the address of the Sender owned by DeviceWatch.
+            let tx = unsafe { &*(ctx as *const Sender<()>) };
+            let _ = tx.send(());
         }
         0 // ERROR_SUCCESS
     }
 
-    let ctx: Box<Box<dyn Fn() + Send + Sync>> = Box::new(Box::new(on_change));
+    let (tx, rx) = channel::<()>();
+    std::thread::Builder::new().name("device-watch".into()).spawn(move || {
+        while rx.recv().is_ok() {
+            while rx.try_recv().is_ok() {}
+            on_change();
+        }
+    })?;
+    let tx = Box::new(tx);
+    let ctx = &*tx as *const Sender<()> as *const core::ffi::c_void;
     let mut handles = Vec::new();
     for guid in [GUID_WPD, GUID_GARMIN_USB] {
         let mut filter = CM_NOTIFY_FILTER {
@@ -502,13 +519,16 @@ pub fn watch_devices(on_change: impl Fn() + Send + Sync + 'static) -> Result<Dev
         };
         filter.u.DeviceInterface.ClassGuid = guid;
         let mut h = HCMNOTIFICATION::default();
-        let r = unsafe {
-            CM_Register_Notification(&filter, Some(&**ctx as *const _ as *const core::ffi::c_void), Some(cb), &mut h)
-        };
+        let r = unsafe { CM_Register_Notification(&filter, Some(ctx), Some(cb), &mut h) };
         if r != CR_SUCCESS {
+            for h in handles {
+                unsafe {
+                    let _ = CM_Unregister_Notification(h);
+                }
+            }
             bail!("CM_Register_Notification: {r:?}");
         }
         handles.push(h);
     }
-    Ok(DeviceWatch { handles, _ctx: ctx })
+    Ok(DeviceWatch { handles, _tx: tx })
 }
