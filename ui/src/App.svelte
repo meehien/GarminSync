@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
 
   const win = getCurrentWindow();
@@ -111,6 +111,18 @@
   // connecting (WPD gives only E_FAIL then). They run again when the user
   // asks or opens their tab, not on a timer.
   let busyReads = $state([]);
+
+  // GarminSync's own question box, in the app's style (Windows' message box
+  // looks foreign next to it). Resolves true for the main button.
+  let dialog = $state(null);
+  function askUser(text, { title = "GarminSync", ok = "OK", cancel = "Cancel", danger = false } = {}) {
+    return new Promise((resolve) => (dialog = { title, text, ok, cancel, danger, resolve }));
+  }
+  function closeDialog(answer) {
+    const d = dialog;
+    dialog = null;
+    d?.resolve(answer);
+  }
   const loaders = { "load music": () => loadMusic(), "load maps": () => loadMaps(), "load activities": () => loadActivities(), "scan apps": () => scanApps(), "update check": () => check() };
   const tabReads = { music: ["load music"], maps: ["load maps", "update check"], activities: ["load activities"], apps: ["scan apps"], updates: ["update check"] };
 
@@ -199,7 +211,7 @@
 
   async function removeTracks() {
     const ids = selectedTracks.map((t) => t.id);
-    if (!ids.length || !confirm(`Remove ${ids.length} file(s) from the watch?`)) return;
+    if (!ids.length || !(await askUser(`Remove ${ids.length} file(s) from the watch?`, { title: "Remove music", ok: "Remove", danger: true }))) return;
     try {
       await invoke("delete_files", { id: selected, ids });
       note(`removed ${ids.length} music file(s)`);
@@ -260,7 +272,7 @@
     const shared = o.shares_with.length
       ? ` It shares files with ${o.shares_with.join(", ")}: those stay, and if the watch deletes them anyway when it is disconnected, GarminSync puts them back the next time it is connected.`
       : "";
-    if (!(await ask(`Remove ${o.name} (${fmtSize(o.size)}) from the watch?${shared} The map can be installed again from this tab at any time.`, { title: "GarminSync", kind: "warning" }))) return;
+    if (!(await askUser(`Remove ${o.name} (${fmtSize(o.size)}) from the watch?${shared} The map can be installed again from this tab at any time.`, { title: "Remove map", ok: "Remove", danger: true }))) return;
     error = "";
     outputOpen = true;
     busy = { job: "maps", stage: "start", part: o.name, done: 0, total: 0, message: "" };
@@ -276,7 +288,7 @@
   }
 
   async function removeMap(m) {
-    if (!confirm(`Remove ${m.name ?? m.file_name} from the watch?`)) return;
+    if (!(await askUser(`Remove ${m.name ?? m.file_name} from the watch?`, { title: "Remove map file", ok: "Remove", danger: true }))) return;
     try {
       await invoke("map_delete", { id: selected, fileName: m.file_name });
       note("removed map " + m.file_name);
@@ -322,7 +334,7 @@
   }
 
   async function removeApp(a) {
-    if (!confirm(`Remove ${a.name} from the watch? It is removed when you disconnect the watch.`)) return;
+    if (!(await askUser(`Remove ${a.name} from the watch? It is removed when you disconnect the watch.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
     try {
       await invoke("remove_apps", { id: selected, uuids: [a.uuid] });
       note(`${a.name} will be removed when the watch is disconnected`);
@@ -342,9 +354,9 @@
     scanApps();
   }
 
-  function entryAction(e) {
+  async function entryAction(e) {
     if (e.ciq) {
-      if (!confirm(`Remove ${e.name} from the watch? It is removed when you disconnect the watch.`)) return;
+      if (!(await askUser(`Remove ${e.name} from the watch? It is removed when you disconnect the watch.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
       changeApps([{ op: "uninstall", uuid: e.uuid }], `remove ${e.name}`);
     } else {
       changeApps([{ op: "menu", uuid: e.uuid, kind: e.kind, in_menu: !shownInMenu(e) }], `${shownInMenu(e) ? "take out of the menu" : "add to the menu"}: ${e.name}`);
@@ -362,7 +374,7 @@
   }
 
   async function removePrg(f) {
-    if (!confirm(`Delete ${f.name} from GARMIN/Apps?`)) return;
+    if (!(await askUser(`Delete ${f.name} from GARMIN/Apps?`, { title: "Delete file", ok: "Delete", danger: true }))) return;
     try {
       await invoke("delete_files", { id: selected, ids: [f.id] });
       note("deleted " + f.path);
@@ -467,7 +479,7 @@
       // registered to the account; asked each time it is not.
       try {
         if (!(await invoke("device_registered", { id: selected }))) {
-          if (!(await ask(`This watch is not registered to ${account?.user ?? "your Garmin account"} in Garmin Connect. App updates come through Connect, so it has to be. Register it now?`, { title: "GarminSync", kind: "info" }))) {
+          if (!(await askUser(`This watch is not registered to ${account?.user ?? "your Garmin account"} in Garmin Connect. App updates come through Connect, so it has to be. Register it now?`, { title: "Register watch", ok: "Register" }))) {
             list = list.filter((o) => !o.key.startsWith("app:"));
             if (!list.length) return;
           } else {
@@ -487,7 +499,7 @@
         return;
       }
       const what = mapsIn.map((o) => `${o.name} (${fmtSize(o.size)})`).join(", ");
-      if (!(await ask(`${what}: download from Garmin and write to the watch?`, { title: "GarminSync", kind: "info" }))) return;
+      if (!(await askUser(`${what}: download from Garmin and write to the watch?`, { title: "Install maps", ok: "Install" }))) return;
     }
     error = "";
     outputOpen = true;
@@ -1001,6 +1013,21 @@
   </footer>
 </div>
 
+{#if dialog}
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="scrim" role="presentation" onkeydown={(e) => { if (e.key === "Escape") closeDialog(false); }}>
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text">
+      <h3 id="dlg-title">{dialog.title}</h3>
+      <p id="dlg-text">{dialog.text}</p>
+      <div class="actions">
+        <button class="btn" onclick={() => closeDialog(false)}>{dialog.cancel}</button>
+        <!-- svelte-ignore a11y_autofocus -->
+        <button class="btn" class:primary={!dialog.danger} class:danger={dialog.danger} autofocus onclick={() => closeDialog(true)}>{dialog.ok}</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#snippet offerRow(o, button)}
   <div class="row">
     <span class:accent={o.action === "Update" && !pend(o)}><Icon name={o.map ? "map" : o.key.startsWith("app:") ? "apps" : "update"} size={18} /></span>
@@ -1119,6 +1146,13 @@
   .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
   .pick { cursor: pointer; }
+  .scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
+  .dialog { width: min(400px, 100%); background: var(--panel, var(--bg)); border: 1px solid var(--line-2); border-radius: 8px; padding: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
+  .dialog h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--text); }
+  .dialog p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--text); }
+  .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .btn.danger { background: #a1260d; border-color: #a1260d; color: #fff; }
+  .btn.danger:hover { background: #c42b1c; }
   .linkish { all: unset; cursor: pointer; flex: 1; min-width: 0; }
   .linkish:hover .t { text-decoration: underline; }
   .linkish:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
