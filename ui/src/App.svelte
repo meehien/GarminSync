@@ -104,6 +104,13 @@
     return [...apps.entries].sort((a, b) => at(a) - at(b));
   });
   let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
+  // The watch lists an app and its glance as two entries and orders them in
+  // two menus, so the list shows each kind in a group of its own.
+  const menuGroups = [
+    [1, "Apps"],
+    [2, "Glances"],
+    [7, "Music providers"],
+  ];
   let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
   let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
   // An app found in a folder: installed if the watch lists its UUID, an
@@ -455,7 +462,8 @@
   // (apps, glances, watch faces or activities); dropping it saves that
   // order in IN.BIN, which the watch takes when it is disconnected.
   let drag = $state(null);
-  const draggable = (e) => e.kind !== 7 && (e.ciq || shownInMenu(e)) && !apps?.pending_removal.includes(e.uuid);
+  // Watch faces are no menu, so they have no order to set.
+  const draggable = (e) => e.kind !== 7 && e.kind !== 3 && (e.ciq || shownInMenu(e)) && !apps?.pending_removal.includes(e.uuid);
   const orderOf = (list, kind) => list.filter((x) => x.kind === kind && draggable(x)).map((x) => x.uuid);
   function shown(list) {
     if (!drag) return list;
@@ -1018,7 +1026,7 @@
               <span class:accent={e.ciq}><Icon name={e.kind === 7 ? "music" : e.kind === 8 ? "activity" : e.kind === 3 ? "watch" : "apps"} size={18} /></span>
               <div class="grow">
                 <div class="t">{e.name}</div>
-                <div class="s">{[kindLabel(e), e.ciq ? `version ${e.version}` : "", e.ciq ? fmtSize(e.size) : ""].filter(Boolean).join(" · ")}</div>
+                <div class="s">{[e.ciq ? "Connect IQ" : "built-in", e.ciq ? `version ${e.version}` : "", e.ciq ? fmtSize(e.size) : ""].filter(Boolean).join(" · ")}</div>
               </div>
               {#if apps.pending_removal.includes(e.uuid)}<span class="chip warn">removed when disconnected</span>
               {:else if pendingMenu(e)}<span class="chip warn">{pendingMenu(e)[2] ? "added" : "taken out"} when disconnected</span>
@@ -1031,7 +1039,17 @@
           {/snippet}
           {#if apps}
             <div class="muted small">Drag ⠿ to put the apps, glances and activities in the order you want in the watch's menus; the watch takes the new order when you disconnect it.</div>
-            <div class="list">{#each shown(menuApps) as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>
+            {#each menuGroups as [kind, title] (kind)}
+              {@const group = shown(menuApps).filter((e) => e.kind === kind)}
+              {#if group.length}
+                <div class="subhead">{title}&nbsp;·&nbsp;{group.length}</div>
+                <div class="list">{#each group as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>
+              {/if}
+            {/each}
+            {#if menuApps.some((e) => e.kind === 3)}
+              <div class="sect"><h2>Watch faces&nbsp;·&nbsp;{menuApps.filter((e) => e.kind === 3).length}</h2></div>
+              <div class="list">{#each menuApps.filter((e) => e.kind === 3) as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>
+            {/if}
             <button class="fold" onclick={() => (showActivities = !showActivities)}>{showActivities ? "▾" : "▸"} Activities in the menu ({menuActivities.length})</button>
             {#if showActivities}<div class="list">{#each shown(menuActivities) as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
             <button class="fold" onclick={() => (showHidden = !showHidden)}>{showHidden ? "▾" : "▸"} Built-ins not in the menus ({notInMenu.length})</button>
@@ -1349,6 +1367,7 @@
   .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
   .pick { cursor: pointer; }
+  .subhead { margin: 6px 0 -2px; font-size: 12px; font-weight: 600; color: var(--text); }
   .handle { flex: none; width: 14px; margin-right: -4px; color: var(--muted); cursor: grab; user-select: none; touch-action: none; text-align: center; }
   .handle.off { cursor: default; }
   .handle:focus-visible { outline: 1px solid var(--accent); border-radius: 2px; }
