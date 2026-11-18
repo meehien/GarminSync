@@ -271,6 +271,48 @@ impl Device {
         Ok(Some(cur))
     }
 
+    /// Every object below `path` (depth first), with its path relative to it.
+    pub fn walk(&self, path: &str) -> Result<Vec<(String, Object)>> {
+        let mut out = Vec::new();
+        let Some(root) = self.find(path)? else { return Ok(out) };
+        let mut stack = vec![(String::new(), root.id)];
+        while let Some((rel, id)) = stack.pop() {
+            for o in self.children(&id)? {
+                let p = if rel.is_empty() { o.name.clone() } else { format!("{rel}/{}", o.name) };
+                if o.is_folder {
+                    stack.push((p.clone(), o.id.clone()));
+                }
+                out.push((p, o));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The first `n` bytes of an object, without reading the rest.
+    pub fn read_head(&self, id: &str, n: usize) -> Result<Vec<u8>> {
+        unsafe {
+            let mut optimal = 0u32;
+            let mut stream: Option<IStream> = None;
+            self.resources.GetStream(&HSTRING::from(id), &WPD_RESOURCE_DEFAULT, STGM_READ.0, &mut optimal, &mut stream)?;
+            let stream = stream.ok_or_else(|| anyhow!("no stream"))?;
+            let mut buf = vec![0u8; n];
+            let mut got = 0usize;
+            while got < n {
+                let mut r = 0u32;
+                let hr = stream.Read(buf[got..].as_mut_ptr() as _, (n - got) as u32, Some(&mut r));
+                if hr.is_err() {
+                    bail!("read: {hr:?}");
+                }
+                if r == 0 {
+                    break;
+                }
+                got += r as usize;
+            }
+            buf.truncate(got);
+            Ok(buf)
+        }
+    }
+
     pub fn read_path(&self, path: &str) -> Result<Vec<u8>> {
         let o = self.find(path)?.ok_or_else(|| anyhow!("{path}: not on the device"))?;
         let mut v = Vec::new();

@@ -7,7 +7,7 @@ const http = require("http"), fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..", "ui", "dist");
 const mock = fs.readFileSync(path.join(__dirname, "ui-mock.js"));
 const out = process.argv[2] || ".";
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 
 const srv = http.createServer((q, r) => {
   const u = q.url.split("?")[0];
@@ -25,6 +25,9 @@ const views = [
   ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
   ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
+  ["music", async (p) => { await p.click("nav >> text=Music"); await p.waitForSelector("text=Running Mix"); }],
+  ["maps", async (p) => { await p.click("nav >> text=Maps"); await p.waitForSelector("text=OSM Wales"); }],
+  ["activities", async (p) => { await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking"); }],
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
   ["garmin-mode", null, true],

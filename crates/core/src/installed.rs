@@ -1,0 +1,167 @@
+//! Connect IQ apps installed on a watch, from GARMIN/Apps/OUT.BIN.
+//!
+//! Newer watches keep installed apps where MTP can not see them, however the
+//! watch writes OUT.BIN with every app, glance and activity it can launch.
+//! It is protobuf: field 3 -> field 2 -> repeated field 3, one entry each,
+//! with the UUID (1), kind (2), name (3), version (5), file name (6) and
+//! size (7). Garmin's own apps have UUIDs that start with c0ffee15 and no
+//! file name; Connect IQ apps have both. Garmin Express reads the same file
+//! (its IQAppInfo.xml cache lists the same store apps).
+
+use anyhow::{Result, bail};
+use serde::Serialize;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct InstalledApp {
+    pub uuid: String,
+    pub name: String,
+    /// 1 app, 2 glance, 7 music provider (from the entries seen so far).
+    pub kind: u64,
+    pub version: u64,
+    /// The app's file name on the watch, e.g. GBHN1507.
+    pub file_name: String,
+    pub size: u64,
+}
+
+fn varint(b: &[u8], i: &mut usize) -> Result<u64> {
+    let (mut v, mut s) = (0u64, 0);
+    loop {
+        let Some(&c) = b.get(*i) else { bail!("truncated") };
+        *i += 1;
+        v |= ((c & 0x7f) as u64) << s;
+        if c < 0x80 {
+            return Ok(v);
+        }
+        s += 7;
+        if s > 63 {
+            bail!("varint too long");
+        }
+    }
+}
+
+enum Val<'a> {
+    Int(u64),
+    Bytes(&'a [u8]),
+}
+
+fn fields(b: &[u8]) -> Result<Vec<(u64, Val<'_>)>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let k = varint(b, &mut i)?;
+        let v = match k & 7 {
+            0 => Val::Int(varint(b, &mut i)?),
+            2 => {
+                let l = varint(b, &mut i)? as usize;
+                let end = i.checked_add(l).filter(|&e| e <= b.len()).ok_or_else(|| anyhow::anyhow!("bad length"))?;
+                let v = &b[i..end];
+                i = end;
+                Val::Bytes(v)
+            }
+            5 => {
+                i += 4;
+                Val::Int(0)
+            }
+            1 => {
+                i += 8;
+                Val::Int(0)
+            }
+            w => bail!("wire type {w}"),
+        };
+        out.push((k >> 3, v));
+    }
+    Ok(out)
+}
+
+fn bytes_of<'a>(fs: &[(u64, Val<'a>)], f: u64) -> Option<&'a [u8]> {
+    fs.iter().find_map(|(n, v)| match v {
+        Val::Bytes(b) if *n == f => Some(*b),
+        _ => None,
+    })
+}
+
+fn int_of(fs: &[(u64, Val)], f: u64) -> u64 {
+    fs.iter().find_map(|(n, v)| match v {
+        Val::Int(i) if *n == f => Some(*i),
+        _ => None,
+    }).unwrap_or(0)
+}
+
+/// The Connect IQ apps in OUT.BIN, one per app (an app with a glance is
+/// listed twice in the file).
+pub fn parse(out_bin: &[u8]) -> Result<Vec<InstalledApp>> {
+    let top = fields(out_bin)?;
+    let l1 = bytes_of(&top, 3).ok_or_else(|| anyhow::anyhow!("no list"))?;
+    let l2 = bytes_of(&fields(l1)?, 2).ok_or_else(|| anyhow::anyhow!("no list"))?.to_vec();
+    let mut apps: Vec<InstalledApp> = Vec::new();
+    for (n, v) in fields(&l2)? {
+        let Val::Bytes(e) = v else { continue };
+        if n != 3 {
+            continue;
+        }
+        let f = fields(e)?;
+        let file_name = bytes_of(&f, 6).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
+        let uuid = bytes_of(&f, 1).map(hex::encode).unwrap_or_default();
+        if file_name.is_empty() || uuid.starts_with("c0ffee15") {
+            continue;
+        }
+        if apps.iter().any(|a| a.uuid == uuid) {
+            continue;
+        }
+        apps.push(InstalledApp {
+            uuid,
+            name: bytes_of(&f, 3).map(|b| String::from_utf8_lossy(b).trim().to_string()).unwrap_or_default(),
+            kind: int_of(&f, 2),
+            version: int_of(&f, 5),
+            file_name,
+            size: int_of(&f, 7),
+        });
+    }
+    Ok(apps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(n: u64, v: &[u8]) -> Vec<u8> {
+        let mut o = vec![(n << 3 | 2) as u8];
+        let mut l = v.len();
+        while l >= 0x80 {
+            o.push((l as u8 & 0x7f) | 0x80);
+            l >>= 7;
+        }
+        o.push(l as u8);
+        o.extend_from_slice(v);
+        o
+    }
+
+    fn entry(uuid: [u8; 16], kind: u8, name: &str, file: &str) -> Vec<u8> {
+        let mut e = field(1, &uuid);
+        e.extend([0x10, kind]);
+        e.extend(field(3, name.as_bytes()));
+        e.extend([0x28, 49]);
+        if !file.is_empty() {
+            e.extend(field(6, file.as_bytes()));
+            e.extend([0x38, 0x95, 0x76]);
+        }
+        field(3, &e)
+    }
+
+    #[test]
+    fn keeps_connect_iq_apps_once() {
+        let mut list = vec![0x08, 0x01, 0x10, 0x1c];
+        let mut g = [0u8; 16];
+        g[..4].copy_from_slice(&[0xc0, 0xff, 0xee, 0x15]);
+        list.extend(entry(g, 8, "Run ", ""));
+        list.extend(entry([7; 16], 1, "WhatsApp ", "GBHN1507"));
+        list.extend(entry([7; 16], 2, "WhatsApp ", "GBHN1507"));
+        let out = field(3, &field(2, &list));
+        let apps = parse(&out).unwrap();
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].name, "WhatsApp");
+        assert_eq!(apps[0].file_name, "GBHN1507");
+        assert_eq!(apps[0].version, 49);
+        assert_eq!(apps[0].size, 0x95 & 0x7f | 0x76 << 7);
+    }
+}

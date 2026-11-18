@@ -24,6 +24,12 @@
   let filter = $state("");
   let showAll = $state(false);
   let maximized = $state(false);
+  let music = $state(null);
+  let musicSection = $state("Music");
+  let musicSel = $state({});
+  let maps = $state(null);
+  let mapsFree = $state(null);
+  let activities = $state(null);
   let showSettings = $state(false);
 
   const tabs = [
@@ -40,6 +46,8 @@
     b == null ? "" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " kB";
   const fmtDay = (s) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   const fmtTime = (s) => new Date(s * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const fmtDur = (s) => (s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} h` : `${Math.round(s / 60)} min`);
+  const fmtKm = (m) => (m == null || m === 0 ? "" : (m / 1000).toFixed(m >= 10000 ? 1 : 2) + " km");
   const match = (...xs) => !filter || xs.some((x) => (x ?? "").toLowerCase().includes(filter.toLowerCase()));
 
   let current = $derived(devices.watches.find((w) => w.id === selected));
@@ -48,6 +56,10 @@
   let downloadSize = $derived(updatesOnly.reduce((a, r) => a + r.size, 0));
   let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact" || f.fit === "probable") : []);
   let shownApps = $derived(apps ? apps.found.filter((f) => match(f.name, f.file_name, f.app_type)) : []);
+  let tracks = $derived(music ? music.tracks.filter((t) => match(t.path, t.section)) : []);
+  let musicSize = $derived(music ? music.tracks.reduce((a, t) => a + t.size, 0) : 0);
+  let selectedTracks = $derived(music ? music.tracks.filter((t) => musicSel[t.id]) : []);
+  let unsaved = $derived(activities ? activities.filter((a) => !a.saved) : []);
 
   function note(text) {
     const t = new Date().toLocaleTimeString(undefined, { hour12: false });
@@ -79,6 +91,10 @@
     info = null;
     rows = null;
     apps = null;
+    music = null;
+    maps = null;
+    activities = null;
+    musicSel = {};
     error = "";
     if (!id) return;
     try {
@@ -89,8 +105,130 @@
       return;
     }
     // As Express does, check for updates and look at the app folders as soon as a watch is there.
+    // The reads queue up in the backend (one MTP session at a time).
     check();
     scanApps();
+    loadMusic();
+    loadMaps();
+    loadActivities().then(() => {
+      if (settings.auto_save_activities && settings.activity_folder && unsaved.length) saveActivities();
+    });
+  }
+
+  async function loadMusic() {
+    try {
+      music = await invoke("music_list", { id: selected });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function addMusic(folder) {
+    const exts = ["mp3", "m4a", "m4b", "aac", "wav"];
+    const picked = await open(folder ? { directory: true, multiple: true } : { multiple: true, filters: [{ name: "Audio", extensions: exts }] });
+    const paths = picked ? (Array.isArray(picked) ? picked : [picked]) : [];
+    if (!paths.length) return;
+    await job("music", () => invoke("music_add", { id: selected, paths, section: musicSection }));
+    loadMusic();
+  }
+
+  async function removeTracks() {
+    const ids = selectedTracks.map((t) => t.id);
+    if (!ids.length || !confirm(`Remove ${ids.length} file(s) from the watch?`)) return;
+    try {
+      await invoke("delete_files", { id: selected, ids });
+      note(`removed ${ids.length} music file(s)`);
+    } catch (e) {
+      fail(e);
+    }
+    musicSel = {};
+    loadMusic();
+  }
+
+  async function loadMaps() {
+    try {
+      [maps, mapsFree] = await invoke("maps_list", { id: selected });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function addMap() {
+    const picked = await open({ multiple: true, filters: [{ name: "Garmin maps", extensions: ["img"] }] });
+    const paths = picked ? (Array.isArray(picked) ? picked : [picked]) : [];
+    if (!paths.length) return;
+    await job("maps", () => invoke("map_add", { id: selected, paths }));
+    loadMaps();
+  }
+
+  async function removeMap(m) {
+    if (!confirm(`Remove ${m.name ?? m.file_name} from the watch?`)) return;
+    try {
+      await invoke("map_delete", { id: selected, fileName: m.file_name });
+      note("removed map " + m.file_name);
+    } catch (e) {
+      fail(e);
+    }
+    loadMaps();
+  }
+
+  async function loadActivities() {
+    try {
+      activities = await invoke("activities_list", { id: selected });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function chooseActivityFolder() {
+    const f = await open({ directory: true, defaultPath: settings.activity_folder ?? undefined });
+    if (!f) return;
+    await invoke("set_activity_folder", { folder: f, autoSave: !!settings.auto_save_activities });
+    settings = { ...settings, activity_folder: f };
+    loadActivities();
+  }
+
+  async function setAutoSave(v) {
+    await invoke("set_activity_folder", { folder: settings.activity_folder ?? null, autoSave: v });
+    settings = { ...settings, auto_save_activities: v };
+  }
+
+  async function saveActivities(names) {
+    if (!settings.activity_folder) await chooseActivityFolder();
+    if (!settings.activity_folder) return;
+    await job("activities", () => invoke("activities_save", { id: selected, names: names ?? null }));
+    loadActivities();
+  }
+
+  async function sendFit() {
+    const picked = await open({ multiple: true, filters: [{ name: "Courses and workouts", extensions: ["fit"] }] });
+    const paths = picked ? (Array.isArray(picked) ? picked : [picked]) : [];
+    if (!paths.length) return;
+    await job("send", () => invoke("send_fit", { id: selected, paths }));
+  }
+
+  async function removePrg(f) {
+    if (!confirm(`Delete ${f.name} from GARMIN/Apps?`)) return;
+    try {
+      await invoke("delete_files", { id: selected, ids: [f.id] });
+      note("deleted " + f.path);
+    } catch (e) {
+      fail(e);
+    }
+    scanApps();
+  }
+
+  /// Runs a long job with the output panel open and the busy state set.
+  async function job(name, run) {
+    error = "";
+    outputOpen = true;
+    busy = { job: name, stage: "start", part: "", done: 0, total: 0, message: "" };
+    try {
+      await run();
+    } catch (e) {
+      fail(e);
+    }
+    busy = null;
   }
 
   async function check() {
@@ -215,7 +353,11 @@
         ? `${busy.stage === "download" ? "Downloading" : "Copying"} ${busy.part}`
         : busy.job === "app"
           ? `Installing ${busy.part}`
-          : `Backing up · ${busy.done} files`,
+          : busy.job === "backup"
+            ? `Backing up · ${busy.done} files`
+            : busy.part
+              ? `Copying ${busy.part}`
+              : "Working",
   );
   let busyPct = $derived(busy && busy.total > 0 ? Math.round((100 * busy.done) / busy.total) : null);
 </script>
@@ -224,7 +366,7 @@
   <!-- Title bar: drag area with the caption buttons of Windows 11 (46 x 32). -->
   <header class="titlebar" data-tauri-drag-region>
     <div class="app" data-tauri-drag-region>
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="#0078d4" /><path d="M8 4.5V8l2.5 1.5" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round" /></svg>
+      <img src="/logo.svg" width="16" height="16" alt="" />
       <span data-tauri-drag-region>GarminSync</span>
     </div>
     <div class="center" data-tauri-drag-region>
@@ -310,9 +452,21 @@
               {:else if apps}<div class="big">{fitting.length} for this watch</div><div class="sub">{apps.found.length} found in {settings.app_folders.length} folder(s)</div>
               {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
             </button>
-            <button class="tile" onclick={() => (tab = "music")}><h3><Icon name="music" />Music</h3><div class="big muted">Next</div><div class="sub">Being built</div></button>
-            <button class="tile" onclick={() => (tab = "maps")}><h3><Icon name="map" />Maps</h3><div class="big muted">Next</div><div class="sub">Being built</div></button>
-            <button class="tile" onclick={() => (tab = "activities")}><h3><Icon name="activity" />Activities</h3><div class="big muted">Next</div><div class="sub">Being built</div></button>
+            <button class="tile" onclick={() => (tab = "music")}>
+              <h3><Icon name="music" />Music</h3>
+              {#if music}<div class="big">{music.tracks.length} track{music.tracks.length === 1 ? "" : "s"}</div><div class="sub">{music.tracks.length ? fmtSize(musicSize) + " on the watch" : "Add files or folders"}</div>
+              {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
+            </button>
+            <button class="tile" onclick={() => (tab = "maps")}>
+              <h3><Icon name="map" />Maps</h3>
+              {#if maps}<div class="big">{maps.length} map{maps.length === 1 ? "" : "s"}</div><div class="sub">{fmtSize(maps.reduce((a, m) => a + m.size, 0))} · {maps.find((m) => m.name)?.name ?? ""}</div>
+              {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
+            </button>
+            <button class="tile" onclick={() => (tab = "activities")}>
+              <h3><Icon name="activity" />Activities {#if unsaved.length && settings.activity_folder}<b class="badge">{unsaved.length}</b>{/if}</h3>
+              {#if activities}<div class="big">{activities.length} on the watch</div><div class="sub">{settings.activity_folder ? `${unsaved.length} not saved to the PC` : "Choose a folder to save them"}</div>
+              {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
+            </button>
             <button class="tile" onclick={() => (tab = "backup")}><h3><Icon name="backup" />Backup</h3><div class="big">Back up</div><div class="sub">System files or everything</div></button>
           </div>
         {:else if tab === "updates"}
@@ -355,7 +509,7 @@
                     <span class:accent={f.fit === "exact" || f.fit === "probable"}><Icon name={f.app_type === "watchface" ? "watch" : "apps"} size={18} /></span>
                     <div class="grow">
                       <div class="t">{f.name}</div>
-                      <div class="s">{#if f.app_type}{f.app_type} · {/if}.{f.kind} · {fmtSize(f.size)}{#if f.modified} · {fmtDay(f.modified)} {fmtTime(f.modified)}{/if}</div>
+                      <div class="s">{[f.app_type, "." + f.kind, fmtSize(f.size), f.modified ? `${fmtDay(f.modified)} ${fmtTime(f.modified)}` : ""].filter(Boolean).join(" · ")}</div>
                       <div class="chips">
                         {#if f.fit === "exact"}<span class="chip ok">built for this watch</span>
                         {:else if f.fit === "probable"}<span class="chip ok">probably for this watch ({f.built_for})</span>
@@ -375,11 +529,26 @@
               <div class="emptybox">No .prg or .iq files in these folders.</div>
             {/if}
           {/if}
-          <div class="sect"><h2>On the watch</h2></div>
-          {#if apps?.on_watch.length}
-            <div class="list">{#each apps.on_watch as a}<div class="row"><Icon name="apps" size={18} /><div class="grow"><div class="t">{a}</div><div class="s">GARMIN/Apps</div></div></div>{/each}</div>
-          {:else}
-            <div class="emptybox">This watch keeps installed apps where USB can not see them. Apps copied here are installed when the watch is disconnected.</div>
+          <div class="sect"><h2>On the watch</h2>{#if apps}<span class="muted small">{apps.installed.length} installed</span>{/if}</div>
+          {#if apps?.prg_files.length}
+            <div class="list">
+              {#each apps.prg_files as f (f.id)}
+                <div class="row"><Icon name="apps" size={18} /><div class="grow"><div class="t">{f.name}</div><div class="s">{fmtSize(f.size)} · in GARMIN/Apps, installed when the watch is disconnected</div></div><button class="btn" disabled={!!busy} onclick={() => removePrg(f)}>Remove</button></div>
+              {/each}
+            </div>
+          {/if}
+          {#if apps?.installed.length}
+            <div class="list">
+              {#each apps.installed.filter((a) => match(a.name)) as a (a.uuid)}
+                <div class="row">
+                  <Icon name={a.kind === 7 ? "music" : "apps"} size={18} />
+                  <div class="grow"><div class="t">{a.name}</div><div class="s">{a.kind === 7 ? "music provider" : a.kind === 2 ? "glance" : "app"} · version {a.version} · {fmtSize(a.size)}</div></div>
+                  <button class="btn" disabled title="Removing installed apps is the next step: it needs the request format the watch expects">Remove</button>
+                </div>
+              {/each}
+            </div>
+          {:else if apps}
+            <div class="emptybox">No Connect IQ apps are installed on this watch.</div>
           {/if}
         {:else if tab === "backup"}
           <div class="sect"><h2>Backup</h2></div>
@@ -388,8 +557,83 @@
             <div class="row2"><div><div class="t">Everything</div><div class="s">All files on the watch, which can take an hour or more.</div></div><button class="btn" disabled={!!busy} onclick={() => runBackup(false)}>Back up</button></div>
             <div class="row2"><div><div class="t">Folder</div><div class="s mono">{settings.backup_folder ?? "not chosen"}</div></div><button class="btn" onclick={chooseBackupFolder}>Change</button></div>
           </div>
-        {:else}
-          <div class="emptybox">{tabs.find((x) => x[0] === tab)[1]} is the next part being built.</div>
+        {:else if tab === "music"}
+          <div class="sect">
+            <h2>{["Music", music ? `${music.tracks.length} files` : "", music ? fmtSize(musicSize) : ""].filter(Boolean).join(" · ")}</h2>
+            <div class="actions">
+              <button class="btn" disabled={!!busy} onclick={() => addMusic(false)}>Add files…</button>
+              <button class="btn" disabled={!!busy} onclick={() => addMusic(true)}>Add folder…</button>
+            </div>
+          </div>
+          <div class="seg">
+            {#each ["Music", "Podcasts", "Audiobooks"] as sct}
+              <button class:on={musicSection === sct} onclick={() => (musicSection = sct)}>{sct}</button>
+            {/each}
+            <span class="muted small">{["new files go here", music?.free != null ? fmtSize(music.free) + " free" : ""].filter(Boolean).join(" · ")}</span>
+          </div>
+          {#if music}
+            {#if tracks.length}
+              <div class="list">
+                {#each tracks as t (t.id)}
+                  <label class="row pick"><input type="checkbox" bind:checked={musicSel[t.id]} /><Icon name="music" size={16} /><div class="grow"><div class="t">{t.path.split("/").pop()}</div><div class="s">{t.section}/{t.path.split("/").slice(0, -1).join("/")} · {fmtSize(t.size)}</div></div></label>
+                {/each}
+              </div>
+              <div class="actions"><button class="btn" disabled={!selectedTracks.length || !!busy} onclick={removeTracks}>Remove {selectedTracks.length || ""} selected</button></div>
+            {:else}
+              <div class="emptybox">No music, podcasts or audiobooks on the watch. Add MP3, M4A, M4B, AAC or WAV files; a folder keeps its name and sub-folders.</div>
+            {/if}
+          {/if}
+        {:else if tab === "maps"}
+          <div class="sect">
+            <h2>{["Maps", maps ? String(maps.length) : "", maps ? fmtSize(maps.reduce((a, m) => a + m.size, 0)) : ""].filter(Boolean).join(" · ")}</h2>
+            <button class="btn" disabled={!!busy} onclick={addMap}>Add map…</button>
+          </div>
+          {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Garmin's maps are kept up to date by Garmin's map updates; your own .img maps (e.g. from OpenStreetMap) can be added and removed here.</div>{/if}
+          {#if maps}
+            <div class="list">
+              {#each maps.filter((m) => match(m.name, m.file_name, m.part_number)) as m (m.id)}
+                <div class="row">
+                  <span class:accent={!m.garmin}><Icon name="map" size={18} /></span>
+                  <div class="grow">
+                    <div class="t">{m.name ?? m.file_name}</div>
+                    <div class="s mono">{[m.file_name, m.part_number, m.version, fmtSize(m.size)].filter(Boolean).join(" · ")}</div>
+                  </div>
+                  {#if m.garmin}<span class="chip">{m.locked ? "Garmin, unlocked" : "Garmin"}</span>
+                  {:else}<button class="btn" disabled={!!busy} onclick={() => removeMap(m)}>Remove</button>{/if}
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <div class="emptybox">Reading the maps on the watch…</div>
+          {/if}
+        {:else if tab === "activities"}
+          <div class="sect">
+            <h2>{["Activities", activities ? `${activities.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
+            <div class="actions">
+              <button class="btn" disabled={!!busy} onclick={sendFit}>Send course or workout…</button>
+              <button class="btn primary" disabled={!!busy || (activities && !unsaved.length && !!settings.activity_folder)} onclick={() => saveActivities()}>Save new to PC</button>
+            </div>
+          </div>
+          <div class="list">
+            <div class="row2"><div class="grow"><div class="t">Activity folder</div><div class="s mono">{settings.activity_folder ?? "not chosen"}</div></div><button class="btn" onclick={chooseActivityFolder}>Change</button></div>
+            <label class="row2 pick"><div class="grow"><div class="t">Save new activities when the watch connects</div><div class="s">Copies FIT files that are not in the folder yet</div></div><input type="checkbox" checked={!!settings.auto_save_activities} onchange={(e) => setAutoSave(e.currentTarget.checked)} /></label>
+          </div>
+          {#if activities?.length}
+            <div class="list">
+              {#each activities.filter((a) => match(a.name, a.summary?.sport)) as a (a.name)}
+                <div class="row">
+                  <span class:accent={!a.saved}><Icon name="activity" size={18} /></span>
+                  <div class="grow">
+                    <div class="t">{[a.summary?.sport ?? "Activity", a.summary?.start ? `${fmtDay(a.summary.start)} ${fmtTime(a.summary.start)}` : ""].filter(Boolean).join(" · ")}</div>
+                    <div class="s">{[fmtDur(a.summary?.timer ?? a.summary?.elapsed), fmtKm(a.summary?.distance), a.summary?.avg_hr ? `${a.summary.avg_hr} bpm` : "", fmtSize(a.size)].filter(Boolean).join(" · ")}</div>
+                  </div>
+                  {#if a.saved}<span class="chip ok">saved</span>{:else}<button class="btn" disabled={!!busy} onclick={() => saveActivities([a.name])}>Save</button>{/if}
+                </div>
+              {/each}
+            </div>
+          {:else if activities}
+            <div class="emptybox">No activities on the watch right now.</div>
+          {/if}
         {/if}
         {#if error}<div class="errorbox"><strong>Something went wrong</strong><div class="mono">{error}</div></div>{/if}
       </div>
@@ -490,6 +734,11 @@
   .errorbox { padding: 10px 12px; border: 1px solid var(--bad); border-radius: 6px; }
   .errorbox strong { color: var(--bad); }
   .small { font-size: 12px; }
+  .seg { display: flex; align-items: center; gap: 8px; }
+  .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+  .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
+  .pick { cursor: pointer; }
+  .pick input { accent-color: var(--accent); }
 
   .output { flex: none; height: 150px; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--side); }
   .ohead { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--strong); }

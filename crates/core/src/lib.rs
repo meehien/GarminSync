@@ -4,6 +4,9 @@ pub mod cache;
 pub mod ciq;
 pub mod device_xml;
 pub mod filter;
+pub mod fit;
+pub mod installed;
+pub mod maps;
 pub mod paths;
 pub mod updates;
 

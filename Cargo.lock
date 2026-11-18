@@ -1122,6 +1122,7 @@ dependencies = [
  "anyhow",
  "clap",
  "garminsync-core",
+ "hex",
  "prost",
  "serde_json",
 ]

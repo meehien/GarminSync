@@ -13,4 +13,5 @@ garminsync-core = { path = "../core" }
 anyhow = "1"
 serde_json = "1"
 prost = "0.14"
+hex = "0.4"
 clap = { version = "4", features = ["derive"] }

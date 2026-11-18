@@ -15,13 +15,28 @@ window.__TAURI_INTERNALS__ = {
     switch (cmd) {
       case "devices": return { watches: [{ id: "usb#vid_091e&pid_535b#0000aaaa#{x}", name: "fenix 9 Pro - inReach, 47mm", serial: "0000aaaa" }], garmin_mode: window.GARMIN_MODE || 0,
         known: [{ serial: "0000bbbb", name: "fenix 6 Pro Solar", last_seen: 1793000000 }] };
-      case "scan_apps": return { on_watch: [], found: [
+      case "music_list": return { free: 27119222784, tracks: [
+        { id: "m1", section: "Music", path: "Running Mix/01 Intro.mp3", size: 6200000 },
+        { id: "m2", section: "Music", path: "Running Mix/02 Tempo.mp3", size: 7400000 },
+        { id: "m3", section: "Podcasts", path: "Security Now/SN-1050.mp3", size: 58000000 } ] };
+      case "maps_list": return [[
+        { file_name: "D7754120A.img", id: "x1", name: "TopoActive Europe, West 2026.12", size: 3947036672, part_number: "006-D7754-12", version: "26.11", garmin: true, locked: false },
+        { file_name: "D6184190A.img", id: "x2", name: "TopoActive Europe, East 2026.11", size: 3402039296, part_number: "006-D6184-19", version: "26.11", garmin: true, locked: false },
+        { file_name: "D7672140A.img", id: "x3", name: null, size: 43632640, part_number: "006-D7672-14", version: "26.20", garmin: true, locked: true },
+        { file_name: "osm-wales.img", id: "x4", name: "OSM Wales 2026-11", size: 210000000, part_number: null, version: null, garmin: false, locked: false } ], 27119222784];
+      case "activities_list": return [
+        { name: "2026-11-17-07-12-03.fit", size: 412000, id: "a1", saved: false, summary: { start: 1794899523, sport: "Running", elapsed: 3020, timer: 2950, distance: 8420, avg_hr: 148 } },
+        { name: "2026-11-15-10-01-44.fit", size: 1210000, id: "a2", saved: true, summary: { start: 1794733304, sport: "Hiking", elapsed: 11800, timer: 10900, distance: 14310, avg_hr: 121 } } ];
+      case "scan_apps": return { prg_files: [], installed: [
+        { uuid: "7cd3", name: "Connect IQ Store", kind: 1, version: 71, file_name: "4FE33CE", size: 463749 },
+        { uuid: "be81", name: "WhatsApp", kind: 1, version: 49, file_name: "GBHN1507", size: 670485 },
+        { uuid: "c682", name: "Amazon Music", kind: 7, version: 55, file_name: "GBHN1258", size: 293429 } ], found: [
         { path: "C:\\dev\\face\\bin\\ClassicAnalog-fenix9prosolar47mm.prg", file_name: "ClassicAnalog-fenix9prosolar47mm.prg", name: "ClassicAnalog", kind: "prg", app_type: null, fit: "probable", built_for: "fenix9prosolar47mm", size: 18444, modified: 1795002360 },
         { path: "C:\\dev\\apps\\IntervalTimer.iq", file_name: "IntervalTimer.iq", name: "IntervalTimer", kind: "iq", app_type: "watch-app", fit: "exact", built_for: "this watch, in a package for 41 devices", size: 412000, modified: 1794000000 },
         { path: "C:\\dev\\apps\\OldField-fenix6pro.prg", file_name: "OldField-fenix6pro.prg", name: "OldField", kind: "prg", app_type: null, fit: "other", built_for: "fenix6pro", size: 22000, modified: 1790000000 } ] };
       case "device_info": return { description: "fenix 9 Pro - inReach, Solar, 47mm", part_number: "006-B4955-00", software: "6.74", capacity: 62318149632, free: 27119222784, parts: 168 };
       case "check_updates": return rows;
-      case "get_settings": return { backup_folder: "D:\\Backups\\Garmin", app_folders: ["D:\\Tools\\Podman\\data\\home\\claude\\work\\outputs\\tools\\garmin-watchface\\bin", "C:\\dev\\apps"] };
+      case "get_settings": return { backup_folder: "D:\\Backups\\Garmin", activity_folder: "D:\\Sport\\Activities", app_folders: ["D:\\Tools\\Podman\\data\\home\\claude\\work\\outputs\\tools\\garmin-watchface\\bin", "C:\\dev\\apps"] };
       case "data_dir": return "D:\\Tools\\GarminSync\\GarminSyncData";
       case "set_settings": return null;
       case "plugin:event|listen": return 1;

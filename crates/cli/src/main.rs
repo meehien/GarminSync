@@ -81,6 +81,20 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// List what is below a folder on the watch (names and sizes only).
+    Ls {
+        path: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Print the first bytes of a file on the watch in hex.
+    Head {
+        path: String,
+        #[arg(default_value_t = 256)]
+        bytes: usize,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Print the watches every time Windows reports a device change, until
     /// Ctrl+C (the same notification code the app uses).
     Watch,
@@ -278,6 +292,18 @@ fn run(cmd: Cmd) -> Result<()> {
             let (name, bytes) = ciq::payload(&f, &x.part_number)?;
             dev.replace_file("GARMIN/Apps", &name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
             println!("GARMIN/Apps/{name} ({} bytes, {:?}); disconnect the watch to install it", bytes.len(), f.fit);
+        }
+        Cmd::Ls { path, device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            for (p, o) in dev.walk(&path)? {
+                println!("{}\t{}\t{}", if o.is_folder { "d" } else { "f" }, o.size.unwrap_or(0), p);
+            }
+        }
+        Cmd::Head { path, bytes, device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            let o = dev.find(&path)?.ok_or_else(|| anyhow::anyhow!("{path}: not on the watch"))?;
+            let b = dev.read_head(&o.id, bytes)?;
+            println!("{}", hex::encode(b));
         }
         Cmd::Watch => {
             let print = || match mtp::devices() {

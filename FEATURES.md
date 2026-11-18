@@ -14,7 +14,9 @@ One row per feature, with the issue and branch it came from.
 | Connect IQ apps from folders (.prg, .iq), fit for the watch, install into GARMIN/Apps | done, matching tested on a fenix 9 Pro; install pending | #4 | feat/3-layout |
 | One watch session at a time (named mutex), no ERROR_BUSY when the app reads the watch for several things at once | done, 9 of 9 parallel reads on a fenix 9 Pro | #5 | fix/5-device-busy |
 | Window opens on the monitor with the cursor, at its last place on its monitor (kept in settings.json) | done; desktop check pending | #6 | feat/6-window-place |
-| Music | planned | | |
-| Activity sync with Garmin Connect | planned | | |
-| Map updates | planned | | |
+| Apps installed on the watch (from GARMIN/Apps/OUT.BIN); removing them | list done, tested with a fenix 9 Pro's OUT.BIN; removal needs the request format | #7 | feat/7-device-content |
+| Music: list, add files and folders, remove | done; copying needs a desktop check | #7 | feat/7-device-content |
+| Maps: list with names from the .img header, add and remove the user's own maps | done; Garmin map updates planned | #7 | feat/7-device-content |
+| Activities: list with FIT summaries, save to a folder (also on connect), send courses and workouts | done; Garmin Connect upload planned | #7 | feat/7-device-content |
+| App icon in the spirit of Garmin's delta, settings cog | done | #8 | feat/7-device-content |
 | fenix 6 Pro | not tested yet | | |

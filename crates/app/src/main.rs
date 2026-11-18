@@ -80,6 +80,8 @@ struct Settings {
     app_folders: Vec<String>,
     known: Vec<Known>,
     window: Option<Place>,
+    activity_folder: Option<String>,
+    auto_save_activities: bool,
 }
 
 /// Where the window was on its monitor, in logical pixels (physical pixels
@@ -327,9 +329,19 @@ fn set_app_folders(app: AppHandle, st: State<AppState>, folders: Vec<String>) ->
 #[derive(Serialize)]
 struct AppScan {
     found: Vec<ciq::Found>,
-    /// GARMIN/Apps/*.prg on the watch. Newer watches move installed apps into
-    /// storage that MTP does not show, so this can be empty.
-    on_watch: Vec<String>,
+    /// Connect IQ apps installed on the watch, from GARMIN/Apps/OUT.BIN.
+    installed: Vec<garminsync_core::installed::InstalledApp>,
+    /// .prg files still in GARMIN/Apps (copied, not installed yet, or kept
+    /// there by older watches); these can be deleted directly.
+    prg_files: Vec<FileRef>,
+}
+
+#[derive(Serialize, Clone)]
+struct FileRef {
+    id: String,
+    name: String,
+    path: String,
+    size: u64,
 }
 
 #[tauri::command]
@@ -339,17 +351,19 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
         let dev = mtp::Device::open(&id, false).map_err(err)?;
         let x = read_xml(&dev)?;
         let found = ciq::scan(&folders, &ciq::Watch { part_number: &x.part_number, description: &x.description });
-        let on_watch = match dev.find("GARMIN/Apps").map_err(err)? {
-            Some(a) => dev
-                .children(&a.id)
-                .map_err(err)?
-                .into_iter()
-                .filter(|o| !o.is_folder && o.name.to_ascii_lowercase().ends_with(".prg"))
-                .map(|o| o.name)
-                .collect(),
-            None => Vec::new(),
+        let mut prg_files = Vec::new();
+        if let Some(a) = dev.find("GARMIN/Apps").map_err(err)? {
+            for o in dev.children(&a.id).map_err(err)? {
+                if !o.is_folder && o.name.to_ascii_lowercase().ends_with(".prg") {
+                    prg_files.push(FileRef { path: format!("GARMIN/Apps/{}", o.name), id: o.id, name: o.name, size: o.size.unwrap_or(0) });
+                }
+            }
+        }
+        let installed = match dev.read_path("GARMIN/Apps/OUT.BIN") {
+            Ok(b) => garminsync_core::installed::parse(&b).unwrap_or_default(),
+            Err(_) => Vec::new(),
         };
-        Ok(AppScan { found, on_watch })
+        Ok(AppScan { found, installed, prg_files })
     })
     .await
     .map_err(err)?
@@ -374,6 +388,333 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
         .map_err(err)?;
         emit(&app, "app", "done", &name, total, total, &format!("{name} is on the watch. Disconnect it to use it."));
         Ok(name)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Deletes files on the watch by object id (e.g. a .prg left in GARMIN/Apps,
+/// music, a map added by the user). The caller decides what may be deleted;
+/// maps are checked again here.
+#[tauri::command]
+async fn delete_files(id: String, ids: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let mut n = 0;
+        for o in &ids {
+            dev.delete(o).map_err(err)?;
+            n += 1;
+        }
+        Ok(n)
+    })
+    .await
+    .map_err(err)?
+}
+
+const AUDIO: &[&str] = &["mp3", "m4a", "m4b", "aac", "wav", "adts"];
+
+#[derive(Serialize)]
+struct Track {
+    id: String,
+    /// Music, Podcasts or Audiobooks.
+    section: String,
+    /// Path below the section folder.
+    path: String,
+    size: u64,
+}
+
+#[derive(Serialize)]
+struct MusicList {
+    tracks: Vec<Track>,
+    free: Option<u64>,
+}
+
+fn storage_free(dev: &mtp::Device) -> Option<u64> {
+    let st = dev.storage().ok()?;
+    let props = dev.properties(&st.id).ok()?;
+    props.iter().find(|(n, _)| n == "storage.free_bytes").and_then(|(_, v)| v.parse().ok())
+}
+
+#[tauri::command]
+async fn music_list(id: String) -> Result<MusicList, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let mut tracks = Vec::new();
+        for section in ["Music", "Podcasts", "Audiobooks"] {
+            for (p, o) in dev.walk(section).map_err(err)? {
+                let ext = p.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                if !o.is_folder && AUDIO.contains(&ext.as_str()) {
+                    tracks.push(Track { id: o.id, section: section.into(), path: p, size: o.size.unwrap_or(0) });
+                }
+            }
+        }
+        tracks.sort_by(|a, b| (&a.section, &a.path).cmp(&(&b.section, &b.path)));
+        Ok(MusicList { tracks, free: storage_free(&dev) })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Local audio files to copy: the files given, and the audio files in the
+/// folders given, each with the path it gets below the section folder (a
+/// folder keeps its own name and sub-folders).
+fn audio_sources(paths: &[String]) -> Vec<(PathBuf, String)> {
+    fn walk(dir: &std::path::Path, rel: &str, out: &mut Vec<(PathBuf, String)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                walk(&p, &format!("{rel}/{name}"), out);
+            } else if AUDIO.contains(&p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase().as_str()) {
+                out.push((p, format!("{rel}/{name}")));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for s in paths {
+        let p = PathBuf::from(s);
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if p.is_dir() {
+            walk(&p, &name, &mut out);
+        } else if AUDIO.contains(&p.extension().and_then(|x| x.to_str()).unwrap_or("").to_ascii_lowercase().as_str()) {
+            out.push((p, name));
+        }
+    }
+    out
+}
+
+/// Copies local files to the watch with progress, each to `dir/rel`.
+fn copy_to_watch(app: &AppHandle, dev: &mtp::Device, job: &str, dir: &str, files: &[(PathBuf, String)]) -> Result<usize, String> {
+    let total: u64 = files.iter().map(|(p, _)| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)).sum();
+    let mut done = 0u64;
+    for (i, (src, rel)) in files.iter().enumerate() {
+        let size = std::fs::metadata(src).map_err(err)?.len();
+        let (sub, name) = rel.rsplit_once('/').map(|(a, b)| (format!("{dir}/{a}"), b.to_string())).unwrap_or((dir.to_string(), rel.clone()));
+        let mut f = std::fs::File::open(src).map_err(err)?;
+        let label = format!("{} ({}/{})", name, i + 1, files.len());
+        dev.replace_file(&sub, &name, size, &mut f, &mut |n| emit(app, job, "transfer", &label, done + n, total, "")).map_err(err)?;
+        done += size;
+    }
+    emit(app, job, "done", "", total, total, &format!("{} file(s) copied to the watch", files.len()));
+    Ok(files.len())
+}
+
+#[tauri::command]
+async fn music_add(app: AppHandle, id: String, paths: Vec<String>, section: String) -> Result<usize, String> {
+    if !["Music", "Podcasts", "Audiobooks"].contains(&section.as_str()) {
+        return Err(format!("unknown section {section}"));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = audio_sources(&paths);
+        if files.is_empty() {
+            return Err("no MP3, M4A, M4B, AAC or WAV files in what was chosen".into());
+        }
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        copy_to_watch(&app, &dev, "music", &section, &files)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn maps_list(id: String) -> Result<(Vec<garminsync_core::maps::MapFile>, Option<u64>), String> {
+    use garminsync_core::maps::{MapFile, header_name};
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let x = read_xml(&dev)?;
+        let g = dev.find("GARMIN").map_err(err)?.ok_or("no GARMIN folder")?;
+        let files = dev.children(&g.id).map_err(err)?;
+        let gma: Vec<String> = files.iter().filter(|o| o.name.to_ascii_lowercase().ends_with(".gma")).map(|o| o.name.to_ascii_lowercase()).collect();
+        let mut maps = Vec::new();
+        for o in files.iter().filter(|o| !o.is_folder && o.name.to_ascii_lowercase().ends_with(".img")) {
+            let stem = o.name[..o.name.len() - 4].to_ascii_lowercase();
+            let part = x.parts.iter().find(|p| p.file_name.eq_ignore_ascii_case(&o.name));
+            let locked = gma.contains(&format!("{stem}.gma"));
+            let name = dev.read_head(&o.id, 0x84).ok().and_then(|h| header_name(&h));
+            maps.push(MapFile {
+                file_name: o.name.clone(),
+                id: o.id.clone(),
+                name,
+                size: o.size.unwrap_or(0),
+                part_number: part.map(|p| p.part_number.clone()),
+                version: part.and_then(|p| p.version.as_ref().map(|v| v.to_string())),
+                garmin: part.is_some() || locked,
+                locked,
+            });
+        }
+        maps.sort_by(|a, b| b.size.cmp(&a.size));
+        Ok((maps, storage_free(&dev)))
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn map_add(app: AppHandle, id: String, paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let g = dev.find("GARMIN").map_err(err)?.ok_or("no GARMIN folder")?;
+        let taken: Vec<String> = dev.children(&g.id).map_err(err)?.into_iter().map(|o| o.name.to_ascii_lowercase()).collect();
+        let mut files = Vec::new();
+        for p in &paths {
+            let src = PathBuf::from(p);
+            let head = std::fs::read(&src).map_err(err).map(|b| b.into_iter().take(0x84).collect::<Vec<u8>>())?;
+            if garminsync_core::maps::header_name(&head).is_none() {
+                return Err(format!("{p} is not a Garmin map (.img)"));
+            }
+            // Never replace a file already on the watch: give the new map a free name.
+            let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or("map".into());
+            let mut name = format!("{stem}.img");
+            let mut n = 1;
+            while taken.contains(&name.to_ascii_lowercase()) || files.iter().any(|(_, f): &(PathBuf, String)| f.eq_ignore_ascii_case(&name)) {
+                name = format!("{stem}_{n}.img");
+                n += 1;
+            }
+            files.push((src, name));
+        }
+        copy_to_watch(&app, &dev, "maps", "GARMIN", &files)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn map_delete(id: String, file_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let x = read_xml(&dev)?;
+        if x.parts.iter().any(|p| p.file_name.eq_ignore_ascii_case(&file_name)) {
+            return Err(format!("{file_name} is a Garmin map and is managed by Garmin's updates"));
+        }
+        let stem = file_name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&file_name);
+        if dev.find(&format!("GARMIN/{stem}.gma")).map_err(err)?.is_some() {
+            return Err(format!("{file_name} is an unlocked Garmin map"));
+        }
+        let o = dev.find(&format!("GARMIN/{file_name}")).map_err(err)?.ok_or("not on the watch")?;
+        dev.delete(&o.id).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[derive(Serialize, Clone)]
+struct Activity {
+    name: String,
+    size: u64,
+    id: String,
+    summary: Option<garminsync_core::fit::Summary>,
+    saved: bool,
+}
+
+/// Summaries already read, so a FIT file is read from the watch only once.
+fn activity_cache(st: &AppState) -> std::collections::HashMap<String, garminsync_core::fit::Summary> {
+    st.data
+        .as_ref()
+        .ok()
+        .and_then(|d| std::fs::read(d.join("activity-cache.json")).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn activities_list(app: AppHandle, id: String) -> Result<Vec<Activity>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let mut cache = activity_cache(&st);
+        let folder = st.settings.lock().unwrap().activity_folder.clone();
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let mut out = Vec::new();
+        for (p, o) in dev.walk("GARMIN/Activity").map_err(err)? {
+            if o.is_folder || !p.to_ascii_lowercase().ends_with(".fit") {
+                continue;
+            }
+            let size = o.size.unwrap_or(0);
+            let key = format!("{}:{}", o.name, size);
+            let summary = match cache.get(&key) {
+                Some(s) => Some(s.clone()),
+                None => {
+                    let mut buf = Vec::new();
+                    let s = dev.read_to(&o.id, &mut buf, &mut |_| {}).ok().and_then(|_| garminsync_core::fit::summary(&buf).ok());
+                    if let Some(s) = &s {
+                        cache.insert(key, s.clone());
+                    }
+                    s
+                }
+            };
+            let saved = folder.as_ref().is_some_and(|f| std::fs::metadata(PathBuf::from(f).join(&o.name)).map(|m| m.len() == size).unwrap_or(false));
+            out.push(Activity { name: o.name, size, id: o.id, summary, saved });
+        }
+        if let Ok(d) = &st.data {
+            let _ = std::fs::write(d.join("activity-cache.json"), serde_json::to_vec(&cache).unwrap_or_default());
+        }
+        out.sort_by(|a, b| b.summary.as_ref().and_then(|s| s.start).cmp(&a.summary.as_ref().and_then(|s| s.start)).then(b.name.cmp(&a.name)));
+        Ok(out)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn set_activity_folder(st: State<AppState>, folder: Option<String>, auto_save: bool) -> Result<(), String> {
+    let mut s = st.settings.lock().unwrap();
+    s.activity_folder = folder;
+    s.auto_save_activities = auto_save;
+    save(&st, &s)
+}
+
+/// Copies the activities that are not in the activity folder yet (or the ones
+/// named) from the watch to it.
+#[tauri::command]
+async fn activities_save(app: AppHandle, id: String, names: Option<Vec<String>>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let folder = st.settings.lock().unwrap().activity_folder.clone().ok_or("choose an activity folder first")?;
+        let folder = PathBuf::from(folder);
+        std::fs::create_dir_all(&folder).map_err(err)?;
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let todo: Vec<(String, mtp::Object)> = dev
+            .walk("GARMIN/Activity")
+            .map_err(err)?
+            .into_iter()
+            .filter(|(p, o)| !o.is_folder && p.to_ascii_lowercase().ends_with(".fit"))
+            .filter(|(_, o)| names.as_ref().is_none_or(|n| n.contains(&o.name)))
+            .filter(|(_, o)| std::fs::metadata(folder.join(&o.name)).map(|m| Some(m.len()) != o.size).unwrap_or(true))
+            .collect();
+        let total: u64 = todo.iter().map(|(_, o)| o.size.unwrap_or(0)).sum();
+        let mut done = 0u64;
+        for (i, (_, o)) in todo.iter().enumerate() {
+            let part = folder.join(format!("{}.part", o.name));
+            let mut f = std::io::BufWriter::new(std::fs::File::create(&part).map_err(err)?);
+            let label = format!("{} ({}/{})", o.name, i + 1, todo.len());
+            dev.read_to(&o.id, &mut f, &mut |n| emit(&app, "activities", "transfer", &label, done + n, total, "")).map_err(err)?;
+            drop(f);
+            std::fs::rename(&part, folder.join(&o.name)).map_err(err)?;
+            done += o.size.unwrap_or(0);
+        }
+        emit(&app, "activities", "done", "", total, total, &format!("{} activit(ies) saved to {}", todo.len(), folder.display()));
+        Ok(todo.len())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Sends courses and workouts (.fit) to the watch; it imports them from
+/// GARMIN/NewFiles when it is disconnected.
+#[tauri::command]
+async fn send_fit(app: AppHandle, id: String, paths: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut files = Vec::new();
+        for p in &paths {
+            let src = PathBuf::from(p);
+            let b = std::fs::read(&src).map_err(err)?;
+            if b.len() < 12 || &b[8..12] != b".FIT" {
+                return Err(format!("{p} is not a FIT file"));
+            }
+            files.push((src.clone(), src.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+        }
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        copy_to_watch(&app, &dev, "send", "GARMIN/NewFiles", &files)
     })
     .await
     .map_err(err)?
@@ -502,6 +843,16 @@ fn main() {
             backup,
             scan_apps,
             install_app,
+            delete_files,
+            music_list,
+            music_add,
+            maps_list,
+            map_add,
+            map_delete,
+            activities_list,
+            set_activity_folder,
+            activities_save,
+            send_fit,
         ])
         .run(tauri::generate_context!())
         .expect("GarminSync failed to start");
