@@ -74,6 +74,11 @@
   let tracks = $derived(music ? music.tracks : []);
   let musicSize = $derived(music ? music.tracks.reduce((a, t) => a + t.size, 0) : 0);
   let selectedTracks = $derived(music ? music.tracks.filter((t) => musicSel[t.id]) : []);
+  // Playlists name tracks by their path from the storage root.
+  const trackPath = (t) => `${t.section}/${t.path}`;
+  let onWatchPaths = $derived(new Set(music ? music.tracks.map((t) => trackPath(t).toLowerCase()) : []));
+  let openList = $state(null);
+  const listName = (p) => p.file_name.replace(/\.m3u8?$/i, "");
   let unsaved = $derived(activities ? activities.filter((a) => a.on_watch && !a.saved) : []);
   let onWatch = $derived(activities ? activities.filter((a) => a.on_watch) : []);
   // Garmin Connect's answer per activity name: its activity id, null when
@@ -120,13 +125,16 @@
   // GarminSync's own question box, in the app's style (Windows' message box
   // looks foreign next to it). Resolves true for the main button.
   let dialog = $state(null);
-  function askUser(text, { title = "GarminSync", ok = "OK", cancel = "Cancel", danger = false } = {}) {
-    return new Promise((resolve) => (dialog = { title, text, ok, cancel, danger, resolve }));
+  // With `input` (its starting text) it asks for a text and resolves to
+  // it, or to null when cancelled.
+  function askUser(text, { title = "GarminSync", ok = "OK", cancel = "Cancel", danger = false, input } = {}) {
+    return new Promise((resolve) => (dialog = { title, text, ok, cancel, danger, input, value: input ?? "", resolve }));
   }
   function closeDialog(answer) {
     const d = dialog;
     dialog = null;
-    d?.resolve(answer);
+    if (d?.input === undefined) d?.resolve(answer);
+    else d.resolve(answer && d.value.trim() ? d.value.trim() : null);
   }
   const loaders = { "load music": () => loadMusic(), "load maps": () => loadMaps(), "load activities": () => loadActivities(), "scan apps": () => scanApps(), "update check": () => check() };
   const tabReads = { music: ["load music"], maps: ["load maps", "update check"], activities: ["load activities"], apps: ["scan apps"], updates: ["update check"] };
@@ -357,6 +365,42 @@
     if (!settings.activity_folder) return;
     await job("activities", () => invoke("activities_save", { id: selected, names: names ?? null }));
     loadActivities();
+  }
+
+  async function savePlaylist(name, tracks, old) {
+    await job("playlist", async () => {
+      const file = await invoke("playlist_save", { id: selected, name, tracks, old: old ?? null });
+      note(`playlist ${file}: ${tracks.length} track${tracks.length === 1 ? "" : "s"}`);
+    });
+    loadMusic();
+  }
+
+  async function newPlaylist() {
+    const name = await askUser(`A playlist of the ${selectedTracks.length} selected track${selectedTracks.length === 1 ? "" : "s"}. Name:`, { title: "New playlist", ok: "Create", input: "" });
+    if (name) await savePlaylist(name, selectedTracks.map(trackPath), null);
+  }
+
+  async function addToPlaylist(p) {
+    const add = selectedTracks.map(trackPath).filter((x) => !p.tracks.some((t) => t.toLowerCase() === x.toLowerCase()));
+    await savePlaylist(listName(p), [...p.tracks, ...add], p.file_name);
+  }
+
+  async function changePlaylist(p, i, how) {
+    const t = [...p.tracks];
+    if (how === "remove") t.splice(i, 1);
+    else if (i > 0) [t[i - 1], t[i]] = [t[i], t[i - 1]];
+    await savePlaylist(listName(p), t, p.file_name);
+  }
+
+  async function renamePlaylist(p) {
+    const name = await askUser("New name:", { title: "Rename playlist", ok: "Rename", input: listName(p) });
+    if (name && name !== listName(p)) await savePlaylist(name, p.tracks, p.file_name);
+  }
+
+  async function deletePlaylist(p) {
+    if (!(await askUser(`Delete the playlist ${listName(p)}? Its tracks stay on the watch.`, { title: "Delete playlist", ok: "Delete", danger: true }))) return;
+    await job("playlist", () => invoke("playlist_delete", { id: selected, fileName: p.file_name }));
+    loadMusic();
   }
 
   async function sendFit() {
@@ -951,6 +995,41 @@
             {:else}
               <div class="emptybox">No music, podcasts or audiobooks on the watch. Add MP3, M4A, M4B, AAC or WAV files; a folder keeps its name and sub-folders.</div>
             {/if}
+            <div class="sect">
+              <h2>Playlists&nbsp;·&nbsp;{music.playlists.length}</h2>
+              <button class="btn" disabled={!selectedTracks.length || !!busy} onclick={newPlaylist} title="Tick tracks above first">New playlist from {selectedTracks.length || "the"} selected</button>
+            </div>
+            {#if music.playlists.length}
+              <div class="list">
+                {#each music.playlists as p (p.file_name)}
+                  {@const missing = p.tracks.filter((t) => !onWatchPaths.has(t.toLowerCase())).length}
+                  <div class="row">
+                    <Icon name="music" size={16} />
+                    <button class="grow linkish" aria-expanded={openList === p.file_name} onclick={() => (openList = openList === p.file_name ? null : p.file_name)}>
+                      <div class="t">{listName(p)}</div>
+                      <div class="s">{p.tracks.length} track{p.tracks.length === 1 ? "" : "s"}{missing ? ` · ${missing} not on the watch` : ""}</div>
+                    </button>
+                    {#if selectedTracks.length}<button class="btn" disabled={!!busy} onclick={() => addToPlaylist(p)}>Add {selectedTracks.length}</button>{/if}
+                    <button class="btn" disabled={!!busy} onclick={() => renamePlaylist(p)}>Rename</button>
+                    <button class="btn" disabled={!!busy} onclick={() => deletePlaylist(p)}>Delete</button>
+                  </div>
+                  {#if openList === p.file_name}
+                    <div class="tracks">
+                      {#each p.tracks as t, i (t + i)}
+                        <div class="trow" class:gone={!onWatchPaths.has(t.toLowerCase())}>
+                          <span class="num">{i + 1}</span><span class="grow" title={t}>{t.split("/").pop()}</span>
+                          {#if !onWatchPaths.has(t.toLowerCase())}<span class="chip warn">not on the watch</span>{/if}
+                          <button class="iconbtn" aria-label="Move up" disabled={i === 0 || !!busy} onclick={() => changePlaylist(p, i, "up")}>↑</button>
+                          <button class="iconbtn" aria-label="Remove from the playlist" disabled={!!busy} onclick={() => changePlaylist(p, i, "remove")}><Icon name="x" size={12} /></button>
+                        </div>
+                      {:else}<div class="muted small">Empty.</div>{/each}
+                    </div>
+                  {/if}
+                {/each}
+              </div>
+            {:else}
+              <div class="emptybox">No playlists. Tick tracks above and make one; the watch shows it under its music playlists.</div>
+            {/if}
           {/if}
         {:else if tab === "maps"}
           <div class="sect">
@@ -1065,10 +1144,14 @@
     <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-text">
       <h3 id="dlg-title">{dialog.title}</h3>
       <p id="dlg-text">{dialog.text}</p>
+      {#if dialog.input !== undefined}
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="keyinput dlginput" bind:value={dialog.value} autofocus spellcheck="false" aria-labelledby="dlg-text" onkeydown={(e) => { if (e.key === "Enter") closeDialog(true); }} />
+      {/if}
       <div class="actions">
         <button class="btn" onclick={() => closeDialog(false)}>{dialog.cancel}</button>
         <!-- svelte-ignore a11y_autofocus -->
-        <button class="btn" class:primary={!dialog.danger} class:danger={dialog.danger} autofocus onclick={() => closeDialog(true)}>{dialog.ok}</button>
+        <button class="btn" class:primary={!dialog.danger} class:danger={dialog.danger} autofocus={dialog.input === undefined} onclick={() => closeDialog(true)}>{dialog.ok}</button>
       </div>
     </div>
   </div>
@@ -1196,6 +1279,12 @@
   .dialog { width: min(400px, 100%); background: var(--panel, var(--bg)); border: 1px solid var(--line-2); border-radius: 8px; padding: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
   .dialog h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--text); }
   .dialog p { margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--text); }
+  .tracks { padding: 4px 12px 8px 40px; border-top: 1px solid var(--line); display: grid; gap: 2px; font-size: 12px; }
+  .trow { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+  .trow .num { width: 20px; color: var(--muted); text-align: right; }
+  .trow .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trow.gone .grow { color: var(--muted); }
+  .dialog .dlginput { margin: 0 0 16px; }
   .dialog .actions { display: flex; justify-content: flex-end; gap: 8px; }
   .btn.danger { background: #a1260d; border-color: #a1260d; color: #fff; }
   .btn.danger:hover { background: #c42b1c; }

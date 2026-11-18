@@ -23,7 +23,8 @@ window.__TAURI_INTERNALS__ = {
       case "music_list": return { free: 27119222784, tracks: [
         { id: "m1", section: "Music", path: "Running Mix/01 Intro.mp3", size: 6200000 },
         { id: "m2", section: "Music", path: "Running Mix/02 Tempo.mp3", size: 7400000 },
-        { id: "m3", section: "Podcasts", path: "Security Now/SN-1050.mp3", size: 58000000 } ] };
+        { id: "m3", section: "Podcasts", path: "Security Now/SN-1050.mp3", size: 58000000 } ],
+        playlists: [{ file_name: "Long run.m3u8", tracks: ["Music/Running Mix/02 Tempo.mp3", "Music/Running Mix/01 Intro.mp3", "Music/Old/03 Gone.mp3"] }] };
       case "maps_list": return [[
         { file_name: "D7754120A.img", id: "x1", name: "TopoActive Europe, West 2026.12", size: 3947036672, part_number: "006-D7754-12", version: "26.11", garmin: true, locked: false },
         { file_name: "D6184190A.img", id: "x2", name: "TopoActive Europe, East 2026.11", size: 3402039296, part_number: "006-D6184-19", version: "26.11", garmin: true, locked: false },

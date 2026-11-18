@@ -38,4 +38,5 @@ One row per feature, with the issue and branch it came from.
 | Questions in a dialog of the app (dark, red button for removals) instead of Windows message boxes | done | #27 | fix/27-dialogs |
 | Restore saved activities to the watch (GARMIN/NewFiles, FIT type 4 only, once per watch) | built; not run on the watch yet | #28 | feat/28-activities-connect |
 | Connect status per activity (matchesByDeviceId), upload to the FIT_TYPE_4 upload places; store apps checked shown in Updates; CLI connect-status | built; account read works, rest not run with the watch yet | #29 | feat/28-activities-connect |
+| Music playlists (.m3u8 as Express writes them): list, make from ticked tracks, add, reorder, remove, rename, delete | done in the UI mock; not run on the watch yet | #30 | feat/30-playlists |
 | fenix 6 Pro | not tested yet | | |

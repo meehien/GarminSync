@@ -1,0 +1,50 @@
+//! Playlists on the watch, as Garmin Express writes them: a file
+//! <name>.m3u8 in the folder of the MEDIA_PLAYLIST data type (Music), one
+//! track per line as its path from the root of the storage with
+//! backslashes, CRLF line ends, UTF-8 without BOM and no #EXTM3U lines. The
+//! watch indexes the file and makes the playlist from it.
+
+/// The file for these tracks ("/" separated paths from the storage root).
+pub fn m3u8(tracks: &[String]) -> Vec<u8> {
+    let mut out = String::new();
+    for t in tracks {
+        out.push_str(&t.replace('/', "\\"));
+        out.push_str("\r\n");
+    }
+    out.into_bytes()
+}
+
+/// The track paths of a playlist file, "/" separated. Comment lines and a
+/// BOM are skipped, so playlists made by other programs read as well.
+pub fn tracks(file: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(file);
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.replace('\\', "/").trim_start_matches('/').to_string())
+        .collect()
+}
+
+/// A file name for a playlist called `name`: characters Windows does not
+/// allow in file names become "_".
+pub fn file_name(name: &str) -> String {
+    let clean: String = name.trim().chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
+    format!("{}.m3u8", if clean.is_empty() { "Playlist".to_string() } else { clean })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writes_what_express_writes_and_reads_it_back() {
+        let t = vec!["Music/Daft Punk/Discovery/01 one more time.mp3".to_string(), "Music/x.m4a".to_string()];
+        let b = m3u8(&t);
+        assert_eq!(b, b"Music\\Daft Punk\\Discovery\\01 one more time.mp3\r\nMusic\\x.m4a\r\n");
+        assert_eq!(tracks(&b), t);
+        assert_eq!(tracks("\u{feff}#EXTM3U\r\n#EXTINF:1,a\r\n\\Music\\a.mp3\n".as_bytes()), ["Music/a.mp3"]);
+        assert_eq!(file_name(" Run: fast/slow "), "Run_ fast_slow.m3u8");
+        assert_eq!(file_name("  "), "Playlist.m3u8");
+    }
+}

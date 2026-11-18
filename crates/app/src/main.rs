@@ -810,6 +810,23 @@ struct Track {
 struct MusicList {
     tracks: Vec<Track>,
     free: Option<u64>,
+    playlists: Vec<Playlist>,
+}
+
+#[derive(Serialize)]
+struct Playlist {
+    /// The file name on the watch, e.g. Running.m3u8.
+    file_name: String,
+    /// Its tracks, "/" separated paths from the storage root.
+    tracks: Vec<String>,
+}
+
+/// The folder playlists go in: the MEDIA_PLAYLIST data type of the XML.
+fn playlist_dir(dev: &mtp::Device, id: &str) -> String {
+    read_xml(dev, id)
+        .ok()
+        .and_then(|x| x.input("MEDIA_PLAYLIST").map(|t| t.path.trim_end_matches('/').to_string()))
+        .unwrap_or_else(|| "Music".into())
 }
 
 fn storage_free(dev: &mtp::Device) -> Option<u64> {
@@ -830,7 +847,54 @@ async fn music_list(id: String) -> Result<MusicList, String> {
             }
         }
         tracks.sort_by(|a, b| (&a.section, &a.path).cmp(&(&b.section, &b.path)));
-        Ok(MusicList { tracks, free: storage_free(&dev) })
+        let mut playlists = Vec::new();
+        if let Some(d) = dev.find(&playlist_dir(&dev, &id)).map_err(err)? {
+            for o in dev.children(&d.id).map_err(err)? {
+                let ext = o.name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+                if !o.is_folder && (ext == "m3u8" || ext == "m3u") {
+                    let mut b = Vec::new();
+                    dev.read_to(&o.id, &mut b, &mut |_| {}).map_err(err)?;
+                    playlists.push(Playlist { file_name: o.name, tracks: garminsync_core::playlist::tracks(&b) });
+                }
+            }
+        }
+        playlists.sort_by(|a, b| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()));
+        Ok(MusicList { tracks, free: storage_free(&dev), playlists })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Writes a playlist (replacing one of the same name). `old` is the file of
+/// a playlist being renamed, deleted once the new one is written.
+#[tauri::command]
+async fn playlist_save(id: String, name: String, tracks: Vec<String>, old: Option<String>) -> Result<String, String> {
+    use garminsync_core::playlist;
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let dir = playlist_dir(&dev, &id);
+        let file = playlist::file_name(&name);
+        let b = playlist::m3u8(&tracks);
+        dev.replace_file(&dir, &file, b.len() as u64, &mut &b[..], &mut |_| {}).map_err(err)?;
+        if let Some(old) = old.filter(|o| !o.eq_ignore_ascii_case(&file)) {
+            if let Some(o) = dev.find(&format!("{dir}/{old}")).map_err(err)? {
+                dev.delete(&o.id).map_err(err)?;
+            }
+        }
+        Ok(file)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Deletes a playlist file; its tracks stay on the watch.
+#[tauri::command]
+async fn playlist_delete(id: String, file_name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let dir = playlist_dir(&dev, &id);
+        let o = dev.find(&format!("{dir}/{file_name}")).map_err(err)?.ok_or("the playlist is not on the watch")?;
+        dev.delete(&o.id).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1364,6 +1428,8 @@ fn main() {
             change_apps,
             cancel_app_changes,
             music_list,
+            playlist_save,
+            playlist_delete,
             music_add,
             maps_list,
             map_add,

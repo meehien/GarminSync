@@ -27,6 +27,8 @@ const views = [
   ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show what can be reinstalled"); await p.waitForSelector("text=TopoActive Central Europe"); }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
   ["music", async (p) => { await p.click("nav >> text=Music"); await p.waitForSelector("text=Running Mix"); }],
+  ["playlists", async (p) => { await p.click("nav >> text=Music"); await p.click("text=Long run"); await p.waitForSelector(".trow"); }],
+  ["playlist-new", async (p) => { await p.click("nav >> text=Music"); await p.click("text=01 Intro.mp3"); await p.click("text=New playlist from"); await p.waitForSelector(".dlginput"); await p.fill(".dlginput", "Tempo"); }],
   ["maps", async (p) => { await p.click("nav >> text=Maps"); await p.waitForSelector("text=OSM Wales"); await p.waitForSelector("text=TopoActive Japan"); }],
   ["dialog", async (p) => { await p.click("nav >> text=Maps"); await p.click(".row:has-text('TopoActive Central Europe') >> text=Remove"); await p.waitForSelector(".dialog"); }],
   ["map-info", async (p) => { await p.click("nav >> text=Maps"); await p.click("text=TopoActive Japan"); await p.waitForSelector(".mapinfo img"); }],
