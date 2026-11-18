@@ -449,8 +449,12 @@
     scanApps();
   }
 
+  // Removing an app or a watch face removes the app; a glance (also that of
+  // a Connect IQ app) is only taken out of the glance loop and can be added
+  // back, the app stays.
+  const removesApp = (e) => e.ciq && e.kind !== 2;
   async function entryAction(e) {
-    if (e.ciq) {
+    if (removesApp(e)) {
       if (!(await askUser(`Remove ${e.name} from the watch? Its file is deleted now and the watch drops the app, with its data, when you disconnect it. To have it back, install it again.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
       changeApps([{ op: "uninstall", uuid: e.uuid }], `remove ${e.name}`);
     } else {
@@ -463,7 +467,7 @@
   // order in IN.BIN, which the watch takes when it is disconnected.
   let drag = $state(null);
   // Watch faces are no menu, so they have no order to set.
-  const draggable = (e) => e.kind !== 7 && e.kind !== 3 && (e.ciq || shownInMenu(e)) && !apps?.pending_removal.includes(e.uuid);
+  const draggable = (e) => e.kind !== 7 && e.kind !== 3 && (shownInMenu(e) || removesApp(e)) && !apps?.pending_removal.includes(e.uuid);
   const orderOf = (list, kind) => list.filter((x) => x.kind === kind && draggable(x)).map((x) => x.uuid);
   function shown(list) {
     if (!drag) return list;
@@ -1029,12 +1033,12 @@
                 <div class="s">{[e.ciq ? "Connect IQ" : "built-in", e.ciq ? `version ${e.version}` : "", e.ciq ? fmtSize(e.size) : ""].filter(Boolean).join(" · ")}</div>
               </div>
               {#if apps.pending_removal.includes(e.uuid)}<span class="chip warn">removed when disconnected</span>
-              {:else if pendingMenu(e)}<span class="chip warn">{pendingMenu(e)[2] ? "added" : "taken out"} when disconnected</span>
+              {:else if pendingMenu(e)}<span class="chip warn">{e.kind === 2 ? (pendingMenu(e)[2] ? "shown" : "hidden") : pendingMenu(e)[2] ? "added" : "taken out"} when disconnected</span>
               {:else if e.kind === 7}<button class="btn" disabled title="Music providers are removed on the watch">Remove</button>
               {:else if e.uuid === CIQ_STORE}<button class="btn" disabled title="Garmin Express does not remove the Connect IQ Store either">Remove</button>
-              {:else if e.ciq}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)}>Remove</button>
-              {:else if e.in_menu}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title="Takes it out of the watch's menu; it can be added again">Remove</button>
-              {:else}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)}>Add</button>{/if}
+              {:else if removesApp(e)}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title="Removes the app from the watch">Remove</button>
+              {:else if e.in_menu}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title={e.kind === 2 ? "Takes it out of the glance loop; the app stays and the glance can be shown again" : "Takes it out of the watch's menu; it can be added again"}>{e.kind === 2 ? "Hide" : "Remove"}</button>
+              {:else}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)}>{e.kind === 2 ? "Show" : "Add"}</button>{/if}
             </div>
           {/snippet}
           {#if apps}
