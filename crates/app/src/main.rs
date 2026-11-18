@@ -348,9 +348,11 @@ fn sign_out() -> Result<(), String> {
 /// Opens Garmin's sign-in page in its own window, with a new browser profile
 /// each time (Express also clears its cookies first). The page's navigations
 /// give the service ticket, which is traded for the Connect token; the
-/// window then closes and "account" reports the result.
+/// window then closes and "account" reports the result. The command is
+/// async because a window built in a synchronous command deadlocks on
+/// Windows (it stays white and does not respond).
 #[tauri::command]
-fn sign_in(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
+async fn sign_in(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
     if let Some(w) = app.get_webview_window("sso") {
         let _ = w.set_focus();
         return Ok(());
