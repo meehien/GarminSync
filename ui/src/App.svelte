@@ -1,34 +1,76 @@
 <script>
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { open } from "@tauri-apps/plugin-dialog";
+  import Icon from "./Icon.svelte";
 
-  let devices = $state({ watches: [], garmin_mode: 0 });
+  const win = getCurrentWindow();
+
+  let devices = $state({ watches: [], garmin_mode: 0, known: [] });
   let selected = $state(null);
   let info = $state(null);
-  let tab = $state("updates");
+  let tab = $state("overview");
   let rows = $state(null);
   let checking = $state(false);
-  let busy = $state(null); // { job, stage, part, done, total, message }
+  let apps = $state(null);
+  let scanning = $state(false);
+  let busy = $state(null);
   let log = $state([]);
+  let outputOpen = $state(false);
   let error = $state("");
-  let settings = $state({});
+  let settings = $state({ app_folders: [] });
   let dataDir = $state("");
+  let filter = $state("");
   let showAll = $state(false);
+  let maximized = $state(false);
+  let showSettings = $state(false);
+
+  const tabs = [
+    ["overview", "Overview", "overview"],
+    ["updates", "Updates", "update"],
+    ["apps", "Apps", "apps"],
+    ["music", "Music", "music"],
+    ["maps", "Maps", "map"],
+    ["activities", "Activities", "activity"],
+    ["backup", "Backup", "backup"],
+  ];
 
   const fmtSize = (b) =>
-    b == null ? "" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : (b / 1e3).toFixed(0) + " kB";
+    b == null ? "" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " kB";
+  const fmtDay = (s) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const fmtTime = (s) => new Date(s * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const match = (...xs) => !filter || xs.some((x) => (x ?? "").toLowerCase().includes(filter.toLowerCase()));
 
+  let current = $derived(devices.watches.find((w) => w.id === selected));
   let updatesOnly = $derived(rows ? rows.filter((r) => r.action === "Update") : []);
-  let shown = $derived(rows ? (showAll ? rows : updatesOnly) : []);
+  let shownRows = $derived(rows ? (showAll ? rows : updatesOnly).filter((r) => match(r.description, r.part)) : []);
   let downloadSize = $derived(updatesOnly.reduce((a, r) => a + r.size, 0));
+  let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact" || f.fit === "probable") : []);
+  let shownApps = $derived(apps ? apps.found.filter((f) => match(f.name, f.file_name, f.app_type)) : []);
+
+  function note(text) {
+    const t = new Date().toLocaleTimeString(undefined, { hour12: false });
+    log = [...log.slice(-199), `${t} ${text}`];
+  }
+
+  function fail(e) {
+    error = String(e);
+    note("error: " + error);
+  }
+
+  function setDevices(d) {
+    const before = devices.watches.map((w) => w.id).join();
+    devices = d;
+    if (d.watches.map((w) => w.id).join() !== before) note(`${d.watches.length} watch(es) connected`);
+    if (!d.watches.find((w) => w.id === selected)) select(d.watches[0]?.id ?? null);
+  }
 
   async function refresh() {
     try {
-      devices = await invoke("devices");
-      if (!devices.watches.find((w) => w.id === selected)) select(devices.watches[0]?.id ?? null);
+      setDevices(await invoke("devices"));
     } catch (e) {
-      error = String(e);
+      fail(e);
     }
   }
 
@@ -36,57 +78,106 @@
     selected = id;
     info = null;
     rows = null;
+    apps = null;
+    error = "";
     if (!id) return;
     try {
       info = await invoke("device_info", { id });
+      note(`${info.description}: software ${info.software}`);
     } catch (e) {
-      error = String(e);
+      fail(e);
+      return;
     }
+    // As Express does, check for updates and look at the app folders as soon as a watch is there.
+    check();
+    scanApps();
   }
 
   async function check() {
+    if (!selected) return;
     checking = true;
-    error = "";
     try {
       rows = await invoke("check_updates", { id: selected });
+      note(`${rows.filter((r) => r.action === "Update").length} updates, ${rows.length} parts checked`);
     } catch (e) {
-      error = String(e);
+      fail(e);
     }
     checking = false;
   }
 
   async function installAll() {
     error = "";
-    log = [];
+    outputOpen = true;
     busy = { job: "install", stage: "start", part: "", done: 0, total: 1, message: "" };
     try {
       await invoke("install", { id: selected, parts: updatesOnly.map((r) => r.part) });
       await check();
     } catch (e) {
-      error = String(e);
+      fail(e);
     }
     busy = null;
   }
 
-  async function chooseFolder() {
+  async function scanApps() {
+    if (!selected) return;
+    scanning = true;
+    try {
+      apps = await invoke("scan_apps", { id: selected });
+    } catch (e) {
+      fail(e);
+    }
+    scanning = false;
+  }
+
+  async function addFolder() {
+    const f = await open({ directory: true });
+    if (!f || settings.app_folders.includes(f)) return;
+    const folders = [...settings.app_folders, f];
+    await invoke("set_app_folders", { folders });
+    settings = { ...settings, app_folders: folders };
+    note("app folder added: " + f);
+    scanApps();
+  }
+
+  async function removeFolder(f) {
+    const folders = settings.app_folders.filter((x) => x !== f);
+    await invoke("set_app_folders", { folders });
+    settings = { ...settings, app_folders: folders };
+    scanApps();
+  }
+
+  async function installApp(f) {
+    error = "";
+    busy = { job: "app", stage: "start", part: f.name, done: 0, total: f.size, message: "" };
+    try {
+      const name = await invoke("install_app", { id: selected, path: f.path });
+      note(`installed ${name} from ${f.file_name}`);
+      scanApps();
+    } catch (e) {
+      fail(e);
+    }
+    busy = null;
+  }
+
+  async function chooseBackupFolder() {
     const f = await open({ directory: true, defaultPath: settings.backup_folder ?? undefined });
     if (f) {
+      await invoke("set_backup_folder", { folder: f });
       settings = { ...settings, backup_folder: f };
-      await invoke("set_settings", { settings });
     }
   }
 
   async function runBackup(systemOnly) {
-    if (!settings.backup_folder) await chooseFolder();
+    if (!settings.backup_folder) await chooseBackupFolder();
     if (!settings.backup_folder) return;
     error = "";
-    log = [];
+    outputOpen = true;
     busy = { job: "backup", stage: "start", part: "", done: 0, total: 0, message: "" };
     try {
       const out = await invoke("backup", { id: selected, folder: settings.backup_folder, systemOnly });
-      log = [...log, "Saved to " + out];
+      note("backup saved to " + out);
     } catch (e) {
-      error = String(e);
+      fail(e);
     }
     busy = null;
   }
@@ -96,215 +187,322 @@
       try {
         dataDir = await invoke("data_dir");
       } catch (e) {
-        error = "Settings cannot be saved: " + e;
+        fail("settings cannot be saved: " + e);
       }
       settings = await invoke("get_settings");
+      maximized = await win.isMaximized();
       await refresh();
     })();
-    const un1 = listen("devices", (e) => {
-      devices = e.payload;
-      if (!devices.watches.find((w) => w.id === selected)) select(devices.watches[0]?.id ?? null);
-    });
-    const un2 = listen("progress", (e) => {
-      const p = e.payload;
-      busy = p;
-      if (p.stage === "installed") log = [...log, "Installed " + p.part];
-      if (p.stage === "error") log = [...log, p.message];
-      if (p.stage === "done" && p.message) log = [...log, p.message];
-    });
-    return () => {
-      un1.then((f) => f());
-      un2.then((f) => f());
-    };
+    const subs = [
+      listen("devices", (e) => setDevices(e.payload)),
+      listen("apps", () => scanApps()),
+      listen("progress", (e) => {
+        const p = e.payload;
+        busy = p;
+        if (p.stage === "installed") note("installed " + p.part);
+        if (p.stage === "error") note(p.message);
+        if (p.stage === "done" && p.message) note(p.message);
+      }),
+      win.onResized(async () => (maximized = await win.isMaximized())),
+    ];
+    return () => subs.forEach((s) => s.then((f) => f()));
   });
+
+  let busyText = $derived(
+    !busy
+      ? ""
+      : busy.job === "install"
+        ? `${busy.stage === "download" ? "Downloading" : "Copying"} ${busy.part}`
+        : busy.job === "app"
+          ? `Installing ${busy.part}`
+          : `Backing up · ${busy.done} files`,
+  );
+  let busyPct = $derived(busy && busy.total > 0 ? Math.round((100 * busy.done) / busy.total) : null);
 </script>
 
-<div class="shell">
-  <aside>
-    <div class="brand">
-      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="var(--accent)" /><path d="M12 8v4h3" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round" /></svg>
-      GarminSync
+<div class="frame">
+  <!-- Title bar: drag area with the caption buttons of Windows 11 (46 x 32). -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="app" data-tauri-drag-region>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="#0078d4" /><path d="M8 4.5V8l2.5 1.5" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round" /></svg>
+      <span data-tauri-drag-region>GarminSync</span>
     </div>
-    <div class="section-title">Watches</div>
-    {#each devices.watches as w (w.id)}
-      <button class="device" class:active={w.id === selected && tab !== "settings"} onclick={() => { if (tab === "settings") tab = "updates"; if (w.id !== selected) select(w.id); }}>
-        <span class="dot"></span>
-        <span class="dname">{w.name}</span>
-      </button>
-    {:else}
-      <div class="empty muted">Connect a watch with its USB cable.</div>
-    {/each}
-    {#if devices.garmin_mode > 0}
-      <div class="hint">
-        <strong>A watch is in Garmin USB mode.</strong>
-        Accept the MTP prompt on the watch, or set Settings › System › USB Mode to MTP.
-      </div>
-    {/if}
-    <div class="grow"></div>
-    <button class="navlink" class:active={tab === "settings"} onclick={() => (tab = "settings")}>Settings</button>
-  </aside>
+    <div class="center" data-tauri-drag-region>
+      <label class="search">
+        <Icon name="search" size={14} />
+        <input placeholder="Filter parts and apps" bind:value={filter} spellcheck="false" />
+      </label>
+    </div>
+    <div class="caps">
+      <button aria-label="Minimise" onclick={() => win.minimize()}><Icon name="min" /></button>
+      <button aria-label={maximized ? "Restore" : "Maximise"} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "restore" : "max"} /></button>
+      <button aria-label="Close" class="close" onclick={() => win.close()}><Icon name="close" /></button>
+    </div>
+  </header>
 
-  <main>
-    {#if tab === "settings"}
-      <h1>Settings</h1>
-      <div class="card">
-        <div class="field">
-          <div>Backup folder</div>
-          <div><span class="mono">{settings.backup_folder ?? "not chosen"}</span> <button class="btn" onclick={chooseFolder}>Change</button></div>
-        </div>
-        <div class="field">
-          <div>Settings and downloads</div>
-          <div class="mono">{dataDir}</div>
+  <!-- Watches -->
+  <section class="devices">
+    {#each devices.watches as w (w.id)}
+      <button class="dev" class:sel={w.id === selected && !showSettings} onclick={() => { showSettings = false; if (w.id !== selected) select(w.id); }}>
+        <span class="devicon"><Icon name="watch" size={22} /></span>
+        <span class="dtext">
+          <span class="name">{w.id === selected && info ? info.description.replace(" - inReach,", "").replace(/, /g, " ") : w.name}</span>
+          <span class="meta"><span class="dot"></span>&nbsp;MTP{#if w.id === selected && info}&nbsp;·&nbsp;{info.software}{/if}</span>
+          {#if w.id === selected && info?.capacity}
+            <span class="meta">{fmtSize(info.free)} free of {fmtSize(info.capacity)}</span>
+            <span class="bar"><i style="width:{(100 * (info.capacity - info.free)) / info.capacity}%"></i></span>
+          {/if}
+        </span>
+      </button>
+    {/each}
+    {#each devices.known as k (k.serial)}
+      <div class="dev off">
+        <span class="devicon"><Icon name="watch" size={22} /></span>
+        <span class="dtext"><span class="name">{k.name}</span><span class="meta">not connected</span><span class="meta">last seen {fmtDay(k.last_seen)}</span></span>
+      </div>
+    {/each}
+    {#if devices.watches.length === 0 && devices.known.length === 0}
+      <div class="empty">Connect a watch with its USB cable. It appears here as soon as Windows sees it.</div>
+    {/if}
+    {#if devices.garmin_mode > 0}
+      <div class="warncard">A watch is in Garmin USB mode: accept the MTP prompt on it, or set System › USB Mode to MTP.</div>
+    {/if}
+  </section>
+
+  {#if showSettings}
+    <main>
+      <div class="content">
+        <div class="sect"><h2>Settings</h2><button class="btn" onclick={() => (showSettings = false)}>Done</button></div>
+        <div class="list">
+          <div class="row2"><div><div class="t">Backup folder</div><div class="s mono">{settings.backup_folder ?? "not chosen"}</div></div><button class="btn" onclick={chooseBackupFolder}>Change</button></div>
+          <div class="row2"><div><div class="t">App folders</div><div class="s">{settings.app_folders.length} folder(s), set in the Apps tab</div></div></div>
+          <div class="row2"><div><div class="t">Settings and downloads</div><div class="s mono">{dataDir}</div></div></div>
         </div>
         <p class="muted small">GarminSync is portable: everything it keeps is in that folder next to the program. Copy the folder to move it.</p>
       </div>
-    {:else if !selected}
-      <div class="welcome">
-        <h1>No watch connected</h1>
-        <p class="muted">Plug in a Garmin watch. It appears here as soon as Windows sees it.</p>
-      </div>
-    {:else}
-      <header class="watch">
-        <div>
-          <h1>{info?.description ?? devices.watches.find((w) => w.id === selected)?.name}</h1>
-          <div class="muted">
-            {#if info}Software {info.software} · {info.part_number} · {info.parts} installed parts{:else}Reading the watch…{/if}
-          </div>
-        </div>
-        {#if info?.capacity}
-          <div class="storage">
-            <div class="bar"><div style="width:{(100 * (info.capacity - info.free)) / info.capacity}%"></div></div>
-            <div class="muted small">{fmtSize(info.capacity - info.free)} used of {fmtSize(info.capacity)}</div>
-          </div>
-        {/if}
-      </header>
+    </main>
+  {:else if !selected}
+    <main><div class="welcome"><Icon name="watch" size={40} /><p>No watch connected</p></div></main>
+  {:else}
+    <nav class="tabs" role="tablist">
+      {#each tabs as [t, label, icon]}
+        <button role="tab" aria-selected={tab === t} class:on={tab === t} onclick={() => (tab = t)}>
+          <Icon name={icon} size={14} /><span>{label}</span>
+          {#if t === "updates" && updatesOnly.length}<b class="n">{updatesOnly.length}</b>{/if}
+          {#if t === "apps" && fitting.length}<b class="n grey">{fitting.length}</b>{/if}
+        </button>
+      {/each}
+    </nav>
 
-      <nav class="tabs">
-        {#each [["updates", "Updates"], ["backup", "Backup"], ["sync", "Activity sync"], ["maps", "Maps"]] as [t, label]}
-          <button class:on={tab === t} onclick={() => (tab = t)}>{label}</button>
-        {/each}
-      </nav>
-
-      {#if tab === "updates"}
-        <div class="card">
-          <div class="row">
-            <div>
-              {#if rows === null}
-                <strong>Software and content updates</strong>
-                <div class="muted">Asks Garmin's update service what is newer than what the watch has.</div>
-              {:else if updatesOnly.length === 0}
-                <strong class="ok">Everything is up to date</strong>
-                <div class="muted">{rows.length} parts checked.</div>
-              {:else}
-                <strong>{updatesOnly.length} update{updatesOnly.length > 1 ? "s" : ""} available</strong>
-                <div class="muted">{fmtSize(downloadSize)} to download.</div>
-              {/if}
-            </div>
+    <main>
+      <div class="content">
+        {#if tab === "overview"}
+          <div class="grid">
+            <button class="tile" onclick={() => (tab = "updates")}>
+              <h3><Icon name="update" />Updates {#if updatesOnly.length}<b class="badge">{updatesOnly.length}</b>{/if}</h3>
+              {#if rows === null}<div class="big muted">{checking ? "Checking…" : "–"}</div><div class="sub">Garmin's update service</div>
+              {:else if updatesOnly.length}<div class="big">{fmtSize(downloadSize)}</div><div class="sub">{updatesOnly.map((r) => r.description).slice(0, 2).join(", ")}</div>
+              {:else}<div class="big ok">Up to date</div><div class="sub">{rows.length} parts checked</div>{/if}
+            </button>
+            <button class="tile" onclick={() => (tab = "apps")}>
+              <h3><Icon name="apps" />Apps {#if fitting.length}<b class="badge grey">{fitting.length}</b>{/if}</h3>
+              {#if !settings.app_folders.length}<div class="big muted">No folders</div><div class="sub">Add a folder with .prg or .iq files</div>
+              {:else if apps}<div class="big">{fitting.length} for this watch</div><div class="sub">{apps.found.length} found in {settings.app_folders.length} folder(s)</div>
+              {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
+            </button>
+            <button class="tile" onclick={() => (tab = "music")}><h3><Icon name="music" />Music</h3><div class="big muted">Next</div><div class="sub">Being built</div></button>
+            <button class="tile" onclick={() => (tab = "maps")}><h3><Icon name="map" />Maps</h3><div class="big muted">Next</div><div class="sub">Being built</div></button>
+            <button class="tile" onclick={() => (tab = "activities")}><h3><Icon name="activity" />Activities</h3><div class="big muted">Next</div><div class="sub">Being built</div></button>
+            <button class="tile" onclick={() => (tab = "backup")}><h3><Icon name="backup" />Backup</h3><div class="big">Back up</div><div class="sub">System files or everything</div></button>
+          </div>
+        {:else if tab === "updates"}
+          <div class="sect">
+            <h2>Updates{#if rows}&nbsp;·&nbsp;{updatesOnly.length} of {rows.length}{/if}</h2>
             <div class="actions">
-              <button class="btn" disabled={checking || busy} onclick={check}>{checking ? "Checking…" : "Check for updates"}</button>
-              {#if updatesOnly.length > 0}
-                <button class="btn primary" disabled={busy} onclick={installAll}>Install</button>
-              {/if}
+              <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
+              {#if updatesOnly.length}<button class="btn primary" disabled={!!busy} onclick={installAll}>Install {fmtSize(downloadSize)}</button>{/if}
             </div>
           </div>
           {#if rows}
-            <label class="small muted"><input type="checkbox" bind:checked={showAll} /> Show all parts</label>
-            <table>
-              <thead><tr><th>Part</th><th>On the watch</th><th>Offered</th><th>Size</th><th></th></tr></thead>
-              <tbody>
-                {#each shown as r (r.part)}
-                  <tr>
-                    <td><div>{r.description}</div><div class="muted mono">{r.part}</div></td>
-                    <td class="mono">{r.installed ?? "–"}</td>
-                    <td class="mono">{r.offered ?? "–"}</td>
-                    <td class="mono">{fmtSize(r.size)}</td>
-                    <td><span class="pill {r.action}">{r.action === "Update" ? "Update" : r.action === "NotInstalled" ? "Not installed" : "Current"}</span></td>
-                  </tr>
+            {#if shownRows.length}
+              <div class="list">
+                {#each shownRows as r (r.part)}
+                  <div class="row">
+                    <span class:accent={r.action === "Update"}><Icon name="update" size={18} /></span>
+                    <div class="grow"><div class="t">{r.description}</div><div class="s mono">{r.part} · {fmtSize(r.size)}</div></div>
+                    <span class="chip" class:info={r.action === "Update"}>{r.action === "Update" ? `${r.installed} → ${r.offered}` : r.action === "NotInstalled" ? "not installed" : (r.installed ?? r.offered)}</span>
+                  </div>
                 {/each}
-              </tbody>
-            </table>
+              </div>
+            {:else}
+              <div class="emptybox ok">Everything on the watch is current.</div>
+            {/if}
+            <label class="small muted"><input type="checkbox" bind:checked={showAll} /> Show all {rows.length} parts</label>
           {/if}
-        </div>
-      {:else if tab === "backup"}
-        <div class="card">
-          <strong>Back up the watch</strong>
-          <p class="muted">Copies files from the watch into <span class="mono">{settings.backup_folder ?? "a folder you choose"}</span>, with a manifest of every file's properties. Nothing on the watch changes.</p>
-          <div class="actions">
-            <button class="btn primary" disabled={busy} onclick={() => runBackup(true)}>System backup</button>
-            <button class="btn" disabled={busy} onclick={() => runBackup(false)}>Everything</button>
-            <button class="btn" onclick={chooseFolder}>Choose folder…</button>
+        {:else if tab === "apps"}
+          <div class="sect"><h2>App folders</h2><button class="btn" onclick={addFolder}><Icon name="folder" size={14} />Add folder…</button></div>
+          {#each settings.app_folders as f (f)}
+            <div class="folder"><Icon name="folder" /><span class="path" title={f}>{f}</span><span class="chip">watched</span><button class="iconbtn" aria-label="Remove folder" onclick={() => removeFolder(f)}><Icon name="x" size={14} /></button></div>
+          {:else}
+            <div class="emptybox">Add a folder that holds Connect IQ apps (.prg builds or .iq packages), e.g. a project's bin folder.</div>
+          {/each}
+          {#if settings.app_folders.length}
+            <div class="sect"><h2>Found in folders</h2>{#if scanning}<span class="muted small">looking…</span>{/if}</div>
+            {#if apps && shownApps.length}
+              <div class="list">
+                {#each shownApps as f (f.path)}
+                  <div class="row">
+                    <span class:accent={f.fit === "exact" || f.fit === "probable"}><Icon name={f.app_type === "watchface" ? "watch" : "apps"} size={18} /></span>
+                    <div class="grow">
+                      <div class="t">{f.name}</div>
+                      <div class="s">{#if f.app_type}{f.app_type} · {/if}.{f.kind} · {fmtSize(f.size)}{#if f.modified} · {fmtDay(f.modified)} {fmtTime(f.modified)}{/if}</div>
+                      <div class="chips">
+                        {#if f.fit === "exact"}<span class="chip ok">built for this watch</span>
+                        {:else if f.fit === "probable"}<span class="chip ok">probably for this watch ({f.built_for})</span>
+                        {:else if f.fit === "other"}<span class="chip warn">built for {f.built_for}</span>
+                        {:else}<span class="chip">{f.built_for}</span>{/if}
+                      </div>
+                    </div>
+                    {#if f.kind === "iq" && f.fit !== "exact"}
+                      <button class="btn" disabled>No build</button>
+                    {:else}
+                      <button class="btn" class:primary={f.fit === "exact" || f.fit === "probable"} disabled={!!busy} onclick={() => installApp(f)}>{f.fit === "other" || f.fit === "unknown" ? "Install anyway" : "Install"}</button>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {:else if apps}
+              <div class="emptybox">No .prg or .iq files in these folders.</div>
+            {/if}
+          {/if}
+          <div class="sect"><h2>On the watch</h2></div>
+          {#if apps?.on_watch.length}
+            <div class="list">{#each apps.on_watch as a}<div class="row"><Icon name="apps" size={18} /><div class="grow"><div class="t">{a}</div><div class="s">GARMIN/Apps</div></div></div>{/each}</div>
+          {:else}
+            <div class="emptybox">This watch keeps installed apps where USB can not see them. Apps copied here are installed when the watch is disconnected.</div>
+          {/if}
+        {:else if tab === "backup"}
+          <div class="sect"><h2>Backup</h2></div>
+          <div class="list">
+            <div class="row2"><div><div class="t">System backup</div><div class="s">Settings, logs and Garmin's own files. No music, maps, activities or health data.</div></div><button class="btn primary" disabled={!!busy} onclick={() => runBackup(true)}>Back up</button></div>
+            <div class="row2"><div><div class="t">Everything</div><div class="s">All files on the watch, which can take an hour or more.</div></div><button class="btn" disabled={!!busy} onclick={() => runBackup(false)}>Back up</button></div>
+            <div class="row2"><div><div class="t">Folder</div><div class="s mono">{settings.backup_folder ?? "not chosen"}</div></div><button class="btn" onclick={chooseBackupFolder}>Change</button></div>
           </div>
-          <p class="muted small">System backup: settings, logs and Garmin's own files; no music, maps, activities or health data. Everything: all of it, which can take an hour or more.</p>
-        </div>
-      {:else}
-        <div class="card">
-          <strong>{tab === "sync" ? "Activity sync" : "Maps"}</strong>
-          <p class="muted">Coming in a later version.</p>
-        </div>
-      {/if}
-    {/if}
-
-    {#if busy}
-      <div class="card progress">
-        <div class="row">
-          <strong>
-            {#if busy.job === "install"}{busy.stage === "download" ? "Downloading" : busy.stage === "transfer" ? "Copying to the watch" : "Installing"} {busy.part}
-            {:else}Backing up: {busy.done} files{/if}
-          </strong>
-          {#if busy.total > 0}<span class="mono muted">{fmtSize(busy.done)} / {fmtSize(busy.total)}</span>{/if}
-        </div>
-        <div class="bar"><div style="width:{busy.total > 0 ? (100 * busy.done) / busy.total : 100}%" class:indeterminate={!busy.total}></div></div>
-        {#if busy.job === "backup" && busy.message}<div class="muted mono small ellipsis">{busy.message}</div>{/if}
+        {:else}
+          <div class="emptybox">{tabs.find((x) => x[0] === tab)[1]} is the next part being built.</div>
+        {/if}
+        {#if error}<div class="errorbox"><strong>Something went wrong</strong><div class="mono">{error}</div></div>{/if}
       </div>
-    {/if}
-    {#if log.length}
-      <div class="card log">{#each log as l}<div>{l}</div>{/each}</div>
-    {/if}
-    {#if error}
-      <div class="card error"><strong>Something went wrong</strong><div class="mono">{error}</div></div>
-    {/if}
-  </main>
+    </main>
+  {/if}
+
+  {#if outputOpen}
+    <section class="output">
+      <div class="ohead"><span>Output</span><button class="iconbtn" aria-label="Close output" onclick={() => (outputOpen = false)}><Icon name="x" size={14} /></button></div>
+      {#if busy}<div class="prog"><i style="width:{busyPct ?? 100}%" class:ind={busyPct == null}></i></div>{/if}
+      <div class="lines mono">{#each [...log].reverse() as l}<div>{l}</div>{/each}</div>
+    </section>
+  {/if}
+
+  <footer class="status">
+    <div class="l">
+      {#if current}<span class="acc"><Icon name="watch" size={13} />&nbsp;{current.name.split(" - ")[0]}</span>{:else}<span class="acc idle">No watch</span>{/if}
+      {#if busy}<button class="sbtn" onclick={() => (outputOpen = !outputOpen)}><Icon name="sync" size={13} />&nbsp;{busyText}{#if busyPct != null}&nbsp;{busyPct}%{/if}</button>
+      {:else}<span>{current ? "Connected over MTP" : ""}</span>{/if}
+    </div>
+    <div class="r">
+      <button class="sbtn" aria-label="Output" class:on={outputOpen} onclick={() => (outputOpen = !outputOpen)}><Icon name="output" size={13} /></button>
+      <button class="sbtn" aria-label="Settings" class:on={showSettings} onclick={() => (showSettings = !showSettings)}><Icon name="gear" size={13} /></button>
+    </div>
+  </footer>
 </div>
 
 <style>
-  .shell { display: grid; grid-template-columns: 260px 1fr; height: 100%; }
-  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 14px; display: flex; flex-direction: column; gap: 6px; }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; margin: 0 6px 18px; }
-  .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 4px 8px; }
-  .device, .navlink { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 0; background: transparent; color: var(--text); padding: 9px 10px; border-radius: 8px; cursor: pointer; }
-  .device:hover, .navlink:hover { background: var(--panel-2); }
-  .device.active, .navlink.active { background: var(--panel-2); font-weight: 600; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
-  .dname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .empty { padding: 8px 10px; }
-  .hint { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warn) 14%, transparent); font-size: 12.5px; line-height: 1.45; }
-  .hint strong { display: block; }
-  .grow { flex: 1; }
-  main { padding: 26px 32px; overflow: auto; display: flex; flex-direction: column; gap: 16px; }
-  h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
-  .welcome { margin: auto; text-align: center; }
-  header.watch { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; }
-  .storage { width: 240px; }
-  .bar { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
-  .bar div { height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.2s; }
-  .bar div.indeterminate { opacity: 0.5; }
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
-  .tabs button { border: 0; background: transparent; color: var(--muted); padding: 9px 14px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .ok { color: var(--ok); }
-  table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  tr:last-child td { border-bottom: 0; }
-  .pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); color: var(--muted); white-space: nowrap; }
-  .pill.Update { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
-  .small { font-size: 12.5px; }
-  .field { display: grid; grid-template-columns: 200px 1fr; align-items: center; gap: 12px; padding: 6px 0; }
-  .log { font-size: 13px; gap: 2px; }
-  .error { border-color: var(--bad); }
-  .error strong { color: var(--bad); }
-  .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .frame { height: 100%; display: flex; flex-direction: column; border: 1px solid #3c3c3c; }
+  .titlebar { height: 32px; flex: none; display: flex; align-items: center; background: var(--title); border-bottom: 1px solid var(--line); }
+  .titlebar .app { display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--strong); font-size: 12px; white-space: nowrap; }
+  .center { flex: 1; display: flex; justify-content: center; min-width: 0; padding: 0 8px; }
+  .search { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 240px; height: 22px; padding: 0 8px; border: 1px solid var(--line-2); border-radius: 6px; color: var(--muted); background: var(--bg); }
+  .search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: 12px "Segoe UI", sans-serif; outline: none; }
+  .caps { display: flex; height: 32px; }
+  .caps button { width: 46px; border: 0; background: transparent; display: grid; place-items: center; cursor: default; }
+  .caps button:hover { background: #2d2d2d; }
+  .caps button.close:hover { background: #c42b1c; color: #fff; }
+
+  .devices { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; background: var(--side); border-bottom: 1px solid var(--line); }
+  .dev { flex: 1 1 0; min-width: 0; display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); cursor: pointer; }
+  .dev:hover { background: var(--hover); }
+  .dev.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .dev.off { opacity: 0.55; cursor: default; }
+  .devicon { color: var(--muted); display: grid; }
+  .dev.sel .devicon { color: var(--accent-2); }
+  .dtext { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  .name { color: var(--strong); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { display: block; height: 3px; background: var(--line-2); border-radius: 2px; margin-top: 4px; }
+  .bar i { display: block; height: 100%; background: var(--accent-2); border-radius: 2px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; }
+  .empty { color: var(--muted); padding: 6px 2px; }
+  .warncard { flex: 1 0 100%; padding: 6px 10px; border: 1px dashed #6b5b00; border-radius: 6px; color: var(--warn); font-size: 12px; }
+
+  .tabs { flex: none; display: flex; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--bg); overflow-x: auto; scrollbar-width: none; }
+  .tabs button { display: flex; align-items: center; gap: 5px; padding: 8px 7px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; white-space: nowrap; }
+  .tabs button:hover { color: var(--text); }
+  .tabs button.on { color: var(--strong); border-bottom-color: var(--accent); }
+  .n { font-size: 10px; padding: 0 5px; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; }
+  .n.grey { background: var(--line-2); color: var(--text); }
+  @media (max-width: 620px) { .tabs button :global(svg) { display: none; } .tabs button { padding: 8px 6px; } }
+
+  main { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+  .content { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+  .welcome { height: 100%; display: grid; place-content: center; justify-items: center; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  @media (min-width: 900px) { .grid { grid-template-columns: repeat(3, 1fr); } }
+  .tile { text-align: left; background: var(--panel); border: 1px solid var(--line-2); border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; min-width: 0; }
+  .tile:hover { background: var(--hover); }
+  .tile h3 { margin: 0 0 2px; font-size: 13px; color: var(--strong); display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .tile .big { font-size: 17px; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .big.muted { color: var(--muted); }
+  .tile .big.ok { color: var(--ok); }
+  .tile .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { font-size: 11px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; margin-left: auto; }
+  .badge.grey { background: var(--line-2); color: var(--text); }
+
+  .sect { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+  .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+  .actions { display: flex; gap: 6px; }
+  .list { border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+  .row, .row2 { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .row2 { justify-content: space-between; }
+  .row:last-child, .row2:last-child { border-bottom: 0; }
+  .row > span { color: var(--muted); display: grid; }
+  .row > span.accent { color: var(--accent-2); }
+  .grow { flex: 1; min-width: 0; }
+  .t { color: var(--strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .s { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .chips { margin-top: 4px; display: flex; gap: 4px; }
+  .folder { display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 10px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .folder .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .iconbtn { border: 0; background: transparent; color: var(--muted); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 4px; cursor: pointer; }
+  .iconbtn:hover { background: var(--hover); color: var(--text); }
+  .emptybox { padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
+  .emptybox.ok { color: var(--ok); border-color: #2f6b45; }
+  .errorbox { padding: 10px 12px; border: 1px solid var(--bad); border-radius: 6px; }
+  .errorbox strong { color: var(--bad); }
+  .small { font-size: 12px; }
+
+  .output { flex: none; height: 150px; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--side); }
+  .ohead { display: flex; justify-content: space-between; align-items: center; padding: 2px 6px 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--strong); }
+  .prog { height: 2px; background: var(--line-2); margin: 2px 12px; }
+  .prog i { display: block; height: 100%; background: var(--accent-2); transition: width 0.2s; }
+  .prog i.ind { opacity: 0.4; }
+  .lines { flex: 1; overflow: auto; padding: 2px 12px 6px; color: var(--muted); font-size: 11px; line-height: 1.6; user-select: text; }
+
+  .status { height: 22px; flex: none; display: flex; align-items: center; justify-content: space-between; background: var(--side); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .status .l, .status .r { display: flex; align-items: center; gap: 4px; height: 100%; min-width: 0; }
+  .status .l > span:not(.acc) { padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acc { background: var(--accent); color: #fff; height: 100%; display: flex; align-items: center; padding: 0 8px; white-space: nowrap; }
+  .acc.idle { background: var(--line-2); color: var(--text); }
+  .sbtn { height: 100%; border: 0; background: transparent; color: var(--muted); display: flex; align-items: center; padding: 0 6px; cursor: pointer; white-space: nowrap; }
+  .sbtn:hover, .sbtn.on { background: var(--hover); color: var(--text); }
 </style>

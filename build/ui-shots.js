@@ -22,9 +22,11 @@ const srv = http.createServer((q, r) => {
 });
 
 const views = [
-  ["updates", async (p) => { await p.click("text=Check for updates"); await p.waitForSelector("table"); }],
+  ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
+  ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
+  ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
-  ["settings", async (p) => { await p.click("aside >> text=Settings"); }],
+  ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
   ["garmin-mode", null, true],
 ];
 
@@ -33,14 +35,14 @@ srv.listen(0, "127.0.0.1", async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
   let failed = 0;
   for (const [name, setup, garminMode] of views) {
-    const ctx = await b.newContext({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: 1 });
+    const ctx = await b.newContext({ viewport: { width: 520, height: 820 }, deviceScaleFactor: 1 });
     const p = await ctx.newPage();
     const errs = [];
     p.on("pageerror", (e) => errs.push(e.message));
     p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
     if (garminMode) await p.addInitScript(() => { window.GARMIN_MODE = 1; });
     await p.goto(url);
-    await p.waitForSelector("h1");
+    await p.waitForSelector(".devices .dev");
     if (setup) await setup(p);
     await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await p.screenshot({ path: path.join(out, name + ".png") });

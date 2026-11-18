@@ -10,6 +10,9 @@ One row per feature, with the issue and branch it came from.
 | Backup over MTP, full or Garmin system files only, with a manifest of every file's properties | done, fenix 9 Pro | #1 | feat/1-updates-backup-app |
 | Portable app (GarminSyncData next to the exe, WebView2 profile included) | done, checked on Windows 11 | #1 | feat/1-updates-backup-app |
 | Device list from Windows notifications, hint for watches in Garmin USB mode | done; crash on every device change fixed, tested with replugs (`GarminSync-cli watch`) | #1, #2 | feat/1-updates-backup-app, fix/2-device-change-crash |
+| New layout: narrow frameless window (VS Code Dark Modern), watches on top, Overview tiles and tabs, status bar with output panel | done, screenshots at 520x820; desktop check pending | #3 | feat/3-layout |
+| Connect IQ apps from folders (.prg, .iq), fit for the watch, install into GARMIN/Apps | done, matching tested on a fenix 9 Pro; install pending | #4 | feat/3-layout |
+| Music | planned | | |
 | Activity sync with Garmin Connect | planned | | |
 | Map updates | planned | | |
 | fenix 6 Pro | not tested yet | | |

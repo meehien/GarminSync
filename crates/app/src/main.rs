@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! GarminSync desktop app (Windows only): the same core as the CLI behind a Tauri window.
-//! Long jobs run on worker threads and report through "progress" events;
-//! the device list is pushed as "devices" whenever Windows reports a change.
+//! GarminSync desktop app (Windows only): the same core as the CLI behind a
+//! frameless Tauri window. Long jobs run on worker threads and report through
+//! "progress" events. The device list is pushed as "devices" whenever Windows
+//! reports a change, and "apps" when a watched app folder changes.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -9,9 +10,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use garminsync_core::mtp;
 use garminsync_core::device_xml::DeviceXml;
-use garminsync_core::{paths, updates};
+use garminsync_core::mtp;
+use garminsync_core::{ciq, paths, updates};
 
 #[derive(Serialize, Clone)]
 struct Devices {
@@ -19,12 +20,24 @@ struct Devices {
     /// Garmin devices connected in Garmin USB mode: the app cannot reach them
     /// until the watch is switched to MTP.
     garmin_mode: usize,
+    /// Watches seen before which are not connected now.
+    known: Vec<Known>,
 }
 
 #[derive(Serialize, Clone)]
 struct Watch {
     id: String,
     name: String,
+    serial: String,
+}
+
+/// A watch remembered in settings.json so that it is shown while it is away.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+struct Known {
+    serial: String,
+    name: String,
+    last_seen: u64,
 }
 
 #[derive(Serialize)]
@@ -64,20 +77,28 @@ struct Progress {
 struct Settings {
     backup_folder: Option<String>,
     language: Option<String>,
+    app_folders: Vec<String>,
+    known: Vec<Known>,
 }
 
 struct AppState {
     data: Result<PathBuf, String>,
     settings: Mutex<Settings>,
     _watch: Mutex<Option<mtp::DeviceWatch>>,
-}
-
-fn settings_path(st: &AppState) -> Result<PathBuf, String> {
-    st.data.clone().map(|d| d.join("settings.json"))
+    folders: Mutex<Option<notify::RecommendedWatcher>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn save(st: &AppState, s: &Settings) -> Result<(), String> {
+    let p = st.data.clone()?.join("settings.json");
+    std::fs::write(&p, serde_json::to_vec_pretty(s).map_err(err)?).map_err(err)
 }
 
 fn emit(app: &AppHandle, job: &str, stage: &str, part: &str, done: u64, total: u64, message: &str) {
@@ -87,14 +108,33 @@ fn emit(app: &AppHandle, job: &str, stage: &str, part: &str, done: u64, total: u
     );
 }
 
-fn list_devices() -> Result<Devices, String> {
-    let watches = mtp::devices()
+/// The serial number in a WPD device id: usb#vid_091e&pid_535b#<serial>#{...}.
+fn serial_of(id: &str) -> String {
+    id.split('#').nth(2).unwrap_or(id).to_ascii_lowercase()
+}
+
+/// Lists the watches and remembers each one with the time it was seen.
+fn list_devices(app: &AppHandle) -> Result<Devices, String> {
+    let watches: Vec<Watch> = mtp::devices()
         .map_err(err)?
         .into_iter()
         .filter(|d| d.id.to_lowercase().contains("vid_091e"))
-        .map(|d| Watch { id: d.id, name: d.name })
+        .map(|d| Watch { serial: serial_of(&d.id), id: d.id, name: d.name })
         .collect();
-    Ok(Devices { watches, garmin_mode: mtp::garmin_mode_count() })
+    let st = app.state::<AppState>();
+    let mut s = st.settings.lock().unwrap();
+    for w in &watches {
+        match s.known.iter_mut().find(|k| k.serial == w.serial) {
+            Some(k) => {
+                k.name = w.name.clone();
+                k.last_seen = now();
+            }
+            None => s.known.push(Known { serial: w.serial.clone(), name: w.name.clone(), last_seen: now() }),
+        }
+    }
+    let _ = save(&st, &s);
+    let known = s.known.iter().filter(|k| !watches.iter().any(|w| w.serial == k.serial)).cloned().collect();
+    Ok(Devices { watches, garmin_mode: mtp::garmin_mode_count(), known })
 }
 
 fn read_xml(dev: &mtp::Device) -> Result<DeviceXml, String> {
@@ -113,16 +153,15 @@ fn get_settings(st: State<AppState>) -> Settings {
 }
 
 #[tauri::command]
-fn set_settings(st: State<AppState>, settings: Settings) -> Result<(), String> {
-    let p = settings_path(&st)?;
-    std::fs::write(&p, serde_json::to_vec_pretty(&settings).map_err(err)?).map_err(err)?;
-    *st.settings.lock().unwrap() = settings;
-    Ok(())
+fn set_backup_folder(st: State<AppState>, folder: String) -> Result<(), String> {
+    let mut s = st.settings.lock().unwrap();
+    s.backup_folder = Some(folder);
+    save(&st, &s)
 }
 
 #[tauri::command]
-async fn devices() -> Result<Devices, String> {
-    tauri::async_runtime::spawn_blocking(list_devices).await.map_err(err)?
+async fn devices(app: AppHandle) -> Result<Devices, String> {
+    tauri::async_runtime::spawn_blocking(move || list_devices(&app)).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -136,7 +175,10 @@ async fn device_info(id: String) -> Result<Info, String> {
         Ok(Info {
             description: x.description.clone(),
             part_number: x.part_number.clone(),
-            software: x.parts.iter().find(|p| p.part_number == x.part_number)
+            software: x
+                .parts
+                .iter()
+                .find(|p| p.part_number == x.part_number)
                 .and_then(|p| p.version.as_ref().map(|v| v.to_string()))
                 .unwrap_or(x.software_version.clone()),
             capacity: num("storage.capacity"),
@@ -212,10 +254,9 @@ async fn backup(app: AppHandle, id: String, folder: String, system_only: bool) -
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
         let x = read_xml(&dev)?;
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let kind = if system_only { "system" } else { "full" };
         let name: String = x.description.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
-        let out = PathBuf::from(&folder).join(format!("backup_{name}_{kind}_{stamp}"));
+        let out = PathBuf::from(&folder).join(format!("backup_{name}_{kind}_{}", now()));
         let mut files = 0u64;
         dump::dump(&dev, &out, &dump::Options { skip_existing: false, system_only }, &mut |line| {
             if line.starts_with("FILE ") {
@@ -228,6 +269,96 @@ async fn backup(app: AppHandle, id: String, folder: String, system_only: bool) -
         .map_err(err)?;
         emit(&app, "backup", "done", "", files, files, &out.display().to_string());
         Ok(out.display().to_string())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Watches the app folders and sends "apps" when a .prg or .iq in them changes.
+fn watch_folders(app: &AppHandle, folders: &[String]) {
+    use notify::{RecursiveMode, Watcher};
+    let h = app.clone();
+    let w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(e) = res {
+            let relevant = e.paths.iter().any(|p| {
+                matches!(p.extension().and_then(|x| x.to_str()).map(|x| x.to_ascii_lowercase()).as_deref(), Some("prg" | "iq"))
+            });
+            if relevant {
+                let _ = h.emit("apps", ());
+            }
+        }
+    });
+    let st = app.state::<AppState>();
+    let mut slot = st.folders.lock().unwrap();
+    *slot = None;
+    if let Ok(mut w) = w {
+        for f in folders {
+            let _ = w.watch(std::path::Path::new(f), RecursiveMode::Recursive);
+        }
+        *slot = Some(w);
+    }
+}
+
+#[tauri::command]
+fn set_app_folders(app: AppHandle, st: State<AppState>, folders: Vec<String>) -> Result<(), String> {
+    let mut s = st.settings.lock().unwrap();
+    s.app_folders = folders.clone();
+    save(&st, &s)?;
+    drop(s);
+    watch_folders(&app, &folders);
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct AppScan {
+    found: Vec<ciq::Found>,
+    /// GARMIN/Apps/*.prg on the watch. Newer watches move installed apps into
+    /// storage that MTP does not show, so this can be empty.
+    on_watch: Vec<String>,
+}
+
+#[tauri::command]
+async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, String> {
+    let folders: Vec<PathBuf> = st.settings.lock().unwrap().app_folders.iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let x = read_xml(&dev)?;
+        let found = ciq::scan(&folders, &ciq::Watch { part_number: &x.part_number, description: &x.description });
+        let on_watch = match dev.find("GARMIN/Apps").map_err(err)? {
+            Some(a) => dev
+                .children(&a.id)
+                .map_err(err)?
+                .into_iter()
+                .filter(|o| !o.is_folder && o.name.to_ascii_lowercase().ends_with(".prg"))
+                .map(|o| o.name)
+                .collect(),
+            None => Vec::new(),
+        };
+        Ok(AppScan { found, on_watch })
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: String) -> Result<String, String> {
+    let folders: Vec<PathBuf> = st.settings.lock().unwrap().app_folders.iter().map(PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let x = read_xml(&dev)?;
+        let watch = ciq::Watch { part_number: &x.part_number, description: &x.description };
+        let f = ciq::scan(&folders, &watch)
+            .into_iter()
+            .find(|f| f.path == PathBuf::from(&path))
+            .ok_or_else(|| format!("{path} is no longer in the app folders"))?;
+        let (name, bytes) = ciq::payload(&f, &x.part_number).map_err(err)?;
+        let total = bytes.len() as u64;
+        dev.replace_file("GARMIN/Apps", &name, total, &mut &bytes[..], &mut |done| {
+            emit(&app, "app", "transfer", &name, done, total, "")
+        })
+        .map_err(err)?;
+        emit(&app, "app", "done", &name, total, total, &format!("{name} is on the watch. Disconnect it to use it."));
+        Ok(name)
     })
     .await
     .map_err(err)?
@@ -248,39 +379,45 @@ fn main() {
             data: data.clone(),
             settings: Mutex::new(settings),
             _watch: Mutex::new(None),
+            folders: Mutex::new(None),
         })
         .setup(move |app| {
-            // The web view keeps its profile in GarminSyncData as well so that nothing goes to %LOCALAPPDATA%.
+            // Frameless: the title bar is part of the page. The web view keeps
+            // its profile in GarminSyncData as well so that nothing goes to %LOCALAPPDATA%.
             let mut b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
                 .title("GarminSync")
-                .inner_size(1100.0, 720.0)
-                .min_inner_size(820.0, 560.0);
+                .decorations(false)
+                .shadow(true)
+                .inner_size(520.0, 820.0)
+                .min_inner_size(440.0, 600.0);
             if let Ok(d) = &data {
                 b = b.data_directory(d.join("webview"));
             }
             b.build()?;
-            {
-                let h = app.handle().clone();
-                let w = mtp::watch_devices(move || {
-                    if let Ok(d) = list_devices() {
-                        let _ = h.emit("devices", d);
-                    }
-                });
-                if let Ok(w) = w {
-                    *app.state::<AppState>()._watch.lock().unwrap() = Some(w);
+            let h = app.handle().clone();
+            if let Ok(w) = mtp::watch_devices(move || {
+                if let Ok(d) = list_devices(&h) {
+                    let _ = h.emit("devices", d);
                 }
+            }) {
+                *app.state::<AppState>()._watch.lock().unwrap() = Some(w);
             }
+            let folders = app.state::<AppState>().settings.lock().unwrap().app_folders.clone();
+            watch_folders(app.handle(), &folders);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             data_dir,
             get_settings,
-            set_settings,
+            set_backup_folder,
+            set_app_folders,
             devices,
             device_info,
             check_updates,
             install,
             backup,
+            scan_apps,
+            install_app,
         ])
         .run(tauri::generate_context!())
         .expect("GarminSync failed to start");

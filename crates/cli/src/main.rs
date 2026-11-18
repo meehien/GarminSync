@@ -69,6 +69,18 @@ enum Cmd {
         #[arg(long)]
         system: bool,
     },
+    /// List the Connect IQ apps (.prg, .iq) in folders and whether they fit the watch.
+    Apps {
+        folders: Vec<PathBuf>,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Put a Connect IQ app (.prg, or the watch's build from an .iq) into GARMIN/Apps.
+    InstallApp {
+        file: PathBuf,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Print the watches every time Windows reports a device change, until
     /// Ctrl+C (the same notification code the app uses).
     Watch,
@@ -167,7 +179,7 @@ fn pick(device: &Option<String>) -> Result<garminsync_core::mtp::DeviceInfo> {
         .collect();
     match pick.len() {
         1 => Ok(pick.remove(0)),
-        0 => bail!("no matching device; `GarminSync devices` lists them"),
+        0 => bail!("no matching device; `GarminSync-cli devices` lists them"),
         _ => bail!("several devices match; choose one with --device"),
     }
 }
@@ -245,6 +257,27 @@ fn run(cmd: Cmd) -> Result<()> {
                 let _ = writeln!(logf, "{s}");
             };
             dump::dump(&dev, &out, &dump::Options { skip_existing: resume, system_only: system }, &mut log)?;
+        }
+        Cmd::Apps { folders, device } => {
+            use garminsync_core::ciq;
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            let x = read_xml(&dev)?;
+            let w = ciq::Watch { part_number: &x.part_number, description: &x.description };
+            println!("{} ({})", x.description, x.part_number);
+            for f in ciq::scan(&folders, &w) {
+                println!("{:?}\t{}\t{}\t{}", f.fit, f.name, f.built_for, f.path.display());
+            }
+        }
+        Cmd::InstallApp { file, device } => {
+            use garminsync_core::ciq;
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            let x = read_xml(&dev)?;
+            let w = ciq::Watch { part_number: &x.part_number, description: &x.description };
+            let dir = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            let f = ciq::scan(&[dir], &w).into_iter().find(|f| f.path == file).ok_or_else(|| anyhow::anyhow!("{} is not a .prg or .iq", file.display()))?;
+            let (name, bytes) = ciq::payload(&f, &x.part_number)?;
+            dev.replace_file("GARMIN/Apps", &name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
+            println!("GARMIN/Apps/{name} ({} bytes, {:?}); disconnect the watch to install it", bytes.len(), f.fit);
         }
         Cmd::Watch => {
             let print = || match mtp::devices() {

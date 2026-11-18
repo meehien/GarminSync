@@ -1,39 +1,57 @@
+/* VS Code "Dark Modern" colours; Windows 11 metrics: 32 px title bar, 46x32
+   caption buttons, 8 px spacing grid, 4-6 px corner radius. */
 :root {
-  --bg: #0d1117;
-  --panel: #151b23;
-  --panel-2: #1c2430;
-  --text: #e6ebf1;
-  --muted: #8b98a8;
-  --line: #263140;
-  --accent: #38bdf8;
-  --accent-text: #04202e;
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --bad: #f87171;
-  --shadow: 0 1px 0 rgb(255 255 255 / 3%) inset, 0 8px 24px rgb(0 0 0 / 35%);
-  --radius: 12px;
-  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  font-size: 14px;
+  --title: #181818;
+  --side: #181818;
+  --bg: #1f1f1f;
+  --panel: #252526;
+  --hover: #2a2d2e;
+  --line: #2b2b2b;
+  --line-2: #3c3c3c;
+  --text: #cccccc;
+  --strong: #e7e7e7;
+  --muted: #9d9d9d;
+  --accent: #0078d4;
+  --accent-2: #4daafc;
+  --ok: #73c991;
+  --warn: #cca700;
+  --bad: #f14c4c;
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg);
   color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
-html, body, #app { height: 100%; margin: 0; }
-body { background: var(--bg); }
-button { font: inherit; }
+html, body, #app { height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--bg); user-select: none; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 .btn {
-  border: 1px solid var(--line);
-  background: var(--panel);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: #313131;
   color: var(--text);
-  border-radius: 8px;
-  padding: 7px 14px;
+  font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
 }
-.btn:hover:not(:disabled) { border-color: var(--accent); }
+.btn:hover:not(:disabled) { background: #3a3a3a; }
 .btn:disabled { opacity: 0.5; cursor: default; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover:not(:disabled) { background: #026ec1; }
 .muted { color: var(--muted); }
-.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+.mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
+.chip { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line-2); color: var(--muted); white-space: nowrap; }
+.chip.ok { border-color: #2f6b45; color: var(--ok); }
+.chip.warn { border-color: #6b5b00; color: var(--warn); }
+.chip.info { border-color: #1b4f7a; color: var(--accent-2); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #424242; border: 3px solid transparent; background-clip: content-box; border-radius: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
