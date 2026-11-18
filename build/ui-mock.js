@@ -34,6 +34,7 @@ window.__TAURI_INTERNALS__ = {
           { uuid: "c0ffee15600d200a", kind: 1, name: "Weather", in_menu: true, ciq: false, version: 0, size: 0 },
           { uuid: "7cd38736510a448088010dfe2f5944af", kind: 1, name: "Connect IQ Store", in_menu: false, ciq: true, version: 71, size: 463749 },
           { uuid: "be81", kind: 1, name: "WhatsApp", in_menu: true, ciq: true, version: 49, size: 670485 },
+          { uuid: "38b3", kind: 3, name: "Classic Analog", in_menu: false, ciq: true, version: 0, size: 18444 },
           { uuid: "c682", kind: 7, name: "Amazon Music", in_menu: false, ciq: true, version: 55, size: 293429 },
           { uuid: "c0ffee15600d5400", kind: 8, name: "Run", in_menu: true, ciq: false, version: 0, size: 0 },
           { uuid: "c0ffee15600d2161", kind: 1, name: "Messenger Calls", in_menu: false, ciq: false, version: 0, size: 0 } ],
@@ -41,7 +42,7 @@ window.__TAURI_INTERNALS__ = {
         { uuid: "7cd3", name: "Connect IQ Store", kind: 1, version: 71, file_name: "4FE33CE", size: 463749 },
         { uuid: "be81", name: "WhatsApp", kind: 1, version: 49, file_name: "GBHN1507", size: 670485 },
         { uuid: "c682", name: "Amazon Music", kind: 7, version: 55, file_name: "GBHN1258", size: 293429 } ], found: [
-        { path: "C:\\dev\\face\\bin\\ClassicAnalog-fenix9prosolar47mm.prg", file_name: "ClassicAnalog-fenix9prosolar47mm.prg", name: "ClassicAnalog", kind: "prg", app_type: null, fit: "probable", built_for: "fenix9prosolar47mm", size: 18444, modified: 1795002360 },
+        { path: "C:\\dev\\face\\bin\\ClassicAnalog-fenix9prosolar47mm.prg", file_name: "ClassicAnalog-fenix9prosolar47mm.prg", name: "ClassicAnalog", kind: "prg", app_type: null, fit: "probable", built_for: "fenix9prosolar47mm", size: 18610, modified: 1795002360, uuid: "38b3", md5: "bb", build_size: 18610 },
         { path: "C:\\dev\\apps\\IntervalTimer.iq", file_name: "IntervalTimer.iq", name: "IntervalTimer", kind: "iq", app_type: "watch-app", fit: "exact", built_for: "this watch, in a package for 41 devices", size: 412000, modified: 1794000000 },
         { path: "C:\\dev\\apps\\OldField-fenix6pro.prg", file_name: "OldField-fenix6pro.prg", name: "OldField", kind: "prg", app_type: null, fit: "other", built_for: "fenix6pro", size: 22000, modified: 1790000000 } ] };
       case "device_info": return { description: "fenix 9 Pro - inReach, Solar, 47mm", part_number: "006-B4955-00", software: "6.74", capacity: 62318149632, free: 27119222784, parts: 168 };

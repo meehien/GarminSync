@@ -82,6 +82,18 @@ struct Settings {
     window: Option<Place>,
     activity_folder: Option<String>,
     auto_save_activities: bool,
+    /// What GarminSync installed, by app UUID, so that a changed build in a
+    /// folder can be offered as an update.
+    installed_builds: std::collections::HashMap<String, InstalledBuild>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+struct InstalledBuild {
+    md5: String,
+    size: u64,
+    path: String,
+    at: u64,
 }
 
 /// Where the window was on its monitor, in logical pixels (physical pixels
@@ -394,10 +406,20 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
             .ok_or_else(|| format!("{path} is no longer in the app folders"))?;
         let (name, bytes) = ciq::payload(&f, &x.part_number).map_err(err)?;
         let total = bytes.len() as u64;
+        let digest = {
+            use md5::Digest;
+            hex::encode(md5::Md5::digest(&bytes))
+        };
         dev.replace_file("GARMIN/Apps", &name, total, &mut &bytes[..], &mut |done| {
             emit(&app, "app", "transfer", &name, done, total, "")
         })
         .map_err(err)?;
+        if let Some(u) = &f.uuid {
+            let st = app.state::<AppState>();
+            let mut s = st.settings.lock().unwrap();
+            s.installed_builds.insert(u.clone(), InstalledBuild { md5: digest, size: total, path: path.clone(), at: now() });
+            let _ = save(&st, &s);
+        }
         emit(&app, "app", "done", &name, total, total, &format!("{name} is on the watch. Disconnect it to use it."));
         Ok(name)
     })

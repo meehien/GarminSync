@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
+use md5::Digest;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,6 +44,10 @@ pub struct Found {
     /// The app's UUID (hex), from the .prg's entry section or the .iq
     /// manifest; the watch lists installed apps by it.
     pub uuid: Option<String>,
+    /// MD5 (hex) and size of what installing would put on the watch: the
+    /// .prg itself, or the watch's build inside an .iq.
+    pub md5: Option<String>,
+    pub build_size: Option<u64>,
 }
 
 /// What a folder scan found, and whether it stopped at a limit.
@@ -216,7 +221,8 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
                 let mut head = vec![0u8; 512];
                 std::fs::File::open(path).ok().and_then(|mut f| f.read(&mut head).ok()).and_then(|n| prg_uuid(&head[..n]))
             };
-            Some(Found { path: path.into(), file_name, name, kind: "prg", app_type: None, fit, built_for, size: meta.len(), modified, uuid })
+            let md5 = std::fs::read(path).ok().map(|b| hex::encode(md5::Md5::digest(&b)));
+            Some(Found { path: path.into(), file_name, name, kind: "prg", app_type: None, fit, built_for, size: meta.len(), modified, uuid, md5, build_size: Some(meta.len()) })
         }
         "iq" => {
             let mut uuid = None;
@@ -234,7 +240,10 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
                 }
                 Err(e) => (Fit::Unknown, format!("unreadable: {e:#}"), None),
             };
-            Some(Found { path: path.into(), file_name, name: stem, kind: "iq", app_type, fit, built_for, size: meta.len(), modified, uuid })
+            let build = if fit == Fit::Exact { iq_build(path, watch.part_number).ok() } else { None };
+            let md5 = build.as_ref().map(|(_, b)| hex::encode(md5::Md5::digest(b)));
+            let build_size = build.as_ref().map(|(_, b)| b.len() as u64);
+            Some(Found { path: path.into(), file_name, name: stem, kind: "iq", app_type, fit, built_for, size: meta.len(), modified, uuid, md5, build_size })
         }
         _ => None,
     }

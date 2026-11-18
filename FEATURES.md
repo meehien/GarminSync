@@ -19,6 +19,7 @@ One row per feature, with the issue and branch it came from.
 | The watch's whole app list as in Express; built-ins taken out of the menus or put back; cancel pending changes | done; same IN.BIN entries as Express for Nutrition; desktop check pending | #11 | feat/11-full-app-list |
 | Apps found in all sub-folders of an app folder (stops after 50000 entries or 12 levels), already installed apps shown as Installed | done, unit tests; desktop check pending | #14 | feat/13-app-order |
 | Restore the order of apps and glances from an older OUT.BIN (CLI restore-order) | done; the fenix 9 Pro took the restored glance order | #13 | feat/13-app-order |
+| Update offered when the build in an app folder differs from the installed one (MD5 recorded at install, else the size in OUT.BIN) | done, unit test with a real .iq; desktop check pending | #16 | feat/16-app-update |
 | Music: list, add files and folders, remove | done; copying needs a desktop check | #7 | feat/7-device-content |
 | Maps: list with names from the .img header, add and remove the user's own maps | done; Garmin map updates planned | #7 | feat/7-device-content |
 | Activities: list with FIT summaries, save to a folder (also on connect), send courses and workouts | done; Garmin Connect upload planned | #7 | feat/7-device-content |

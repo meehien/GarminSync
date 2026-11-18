@@ -72,14 +72,19 @@
   let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
   let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
   let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
-  // An app found in a folder is installed if the watch lists its UUID, and
+  // An app found in a folder: installed if the watch lists its UUID, an
+  // update if its build differs from the installed one (by the MD5 recorded
+  // when GarminSync installed it, else by the size the watch lists), and
   // waiting if a .prg with its name sits in GARMIN/Apps.
-  const installedState = (f) =>
-    f.uuid && apps?.entries.some((e) => e.ciq && e.uuid === f.uuid && !apps.pending_removal.includes(e.uuid))
-      ? "installed"
-      : apps?.prg_files.some((p) => p.name.toLowerCase() === (f.name + ".prg").toLowerCase())
-        ? "waiting"
-        : null;
+  const installedState = (f) => {
+    if (apps?.prg_files.some((p) => p.name.toLowerCase() === (f.name + ".prg").toLowerCase())) return "waiting";
+    const e = f.uuid && apps?.entries.find((e) => e.ciq && e.uuid === f.uuid && !apps.pending_removal.includes(e.uuid));
+    if (!e) return null;
+    const rec = settings.installed_builds?.[f.uuid];
+    if (rec && f.md5) return rec.md5 === f.md5 ? "installed" : "update";
+    if (f.build_size != null && e.size && e.size !== f.build_size) return "update";
+    return "installed";
+  };
   let pendingCount = $derived(apps ? apps.pending_removal.length + apps.pending_menu.length : 0);
 
   function note(text) {
@@ -351,6 +356,7 @@
     try {
       const name = await invoke("install_app", { id: selected, path: f.path });
       note(`installed ${name} from ${f.file_name}`);
+      settings = await invoke("get_settings");
       scanApps();
     } catch (e) {
       fail(e);
@@ -584,6 +590,8 @@
                     </div>
                     {#if installedState(f) === "installed"}
                       <button class="btn" disabled>Installed</button>
+                    {:else if installedState(f) === "update"}
+                      <button class="btn primary" disabled={!!busy} onclick={() => installApp(f)} title="This build differs from the one on the watch">Update</button>
                     {:else if installedState(f) === "waiting"}
                       <button class="btn" disabled title="In GARMIN/Apps: the watch installs it when it is disconnected">Waiting for disconnect</button>
                     {:else if f.kind === "iq" && f.fit !== "exact"}

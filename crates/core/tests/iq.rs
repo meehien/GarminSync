@@ -17,6 +17,10 @@ fn iq_package_matches_by_part_number() {
     assert_eq!(iq.fit, Fit::Exact);
     assert_eq!(iq.app_type.as_deref(), Some("watchface"));
     assert_eq!(iq.uuid.as_deref(), Some("38b309aeeb0f47ce9654701c10d8b1a7"));
+    // MD5 and size are of the watch's build inside the package, i.e. what
+    // installing puts on the watch.
+    assert_eq!(iq.build_size, Some(18444));
+    assert_eq!(iq.md5.as_ref().map(|m| m.len()), Some(32));
     let (name, bytes) = ciq::payload(iq, w9.part_number).unwrap();
     assert_eq!(name, "ClassicAnalog.prg");
     // A .prg starts with its header section, magic 0xd000d00d.

@@ -1107,6 +1107,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "garminsync-core",
+ "hex",
+ "md-5",
  "notify",
  "serde",
  "serde_json",
