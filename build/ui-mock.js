@@ -27,7 +27,17 @@ window.__TAURI_INTERNALS__ = {
       case "activities_list": return [
         { name: "2026-11-17-07-12-03.fit", size: 412000, id: "a1", saved: false, summary: { start: 1794899523, sport: "Running", elapsed: 3020, timer: 2950, distance: 8420, avg_hr: 148 } },
         { name: "2026-11-15-10-01-44.fit", size: 1210000, id: "a2", saved: true, summary: { start: 1794733304, sport: "Hiking", elapsed: 11800, timer: 10900, distance: 14310, avg_hr: 121 } } ];
-      case "scan_apps": return { prg_files: [], pending_removal: ["be81"], installed: [
+      case "scan_apps": return { prg_files: [], pending_removal: ["be81"], pending_menu: [["c0ffee15600d200a", 2, false]],
+        entries: [
+          { uuid: "c0ffee15600d20d7", kind: 1, name: "ECG App", in_menu: true, ciq: false, version: 0, size: 0 },
+          { uuid: "c0ffee15600d200a", kind: 2, name: "Weather", in_menu: true, ciq: false, version: 0, size: 0 },
+          { uuid: "c0ffee15600d200a", kind: 1, name: "Weather", in_menu: true, ciq: false, version: 0, size: 0 },
+          { uuid: "7cd38736510a448088010dfe2f5944af", kind: 1, name: "Connect IQ Store", in_menu: false, ciq: true, version: 71, size: 463749 },
+          { uuid: "be81", kind: 1, name: "WhatsApp", in_menu: true, ciq: true, version: 49, size: 670485 },
+          { uuid: "c682", kind: 7, name: "Amazon Music", in_menu: false, ciq: true, version: 55, size: 293429 },
+          { uuid: "c0ffee15600d5400", kind: 8, name: "Run", in_menu: true, ciq: false, version: 0, size: 0 },
+          { uuid: "c0ffee15600d2161", kind: 1, name: "Messenger Calls", in_menu: false, ciq: false, version: 0, size: 0 } ],
+        installed: [
         { uuid: "7cd3", name: "Connect IQ Store", kind: 1, version: 71, file_name: "4FE33CE", size: 463749 },
         { uuid: "be81", name: "WhatsApp", kind: 1, version: 49, file_name: "GBHN1507", size: 670485 },
         { uuid: "c682", name: "Amazon Music", kind: 7, version: 55, file_name: "GBHN1258", size: 293429 } ], found: [

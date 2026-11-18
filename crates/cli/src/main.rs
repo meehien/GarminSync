@@ -93,6 +93,12 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Delete one file on the watch (not a folder).
+    Rm {
+        path: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// List what is below a folder on the watch (names and sizes only).
     Ls {
         path: String,
@@ -338,6 +344,15 @@ fn run(cmd: Cmd) -> Result<()> {
             let req = installed::removal_request(&out, pending.as_deref(), &uuids)?;
             dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
             println!("GARMIN/Apps/IN.BIN written; disconnect the watch to remove {}", apps.join(", "));
+        }
+        Cmd::Rm { path, device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            let o = dev.find(&path)?.ok_or_else(|| anyhow::anyhow!("{path}: not on the watch"))?;
+            if o.is_folder || o.is_functional {
+                bail!("{path} is a folder");
+            }
+            dev.delete(&o.id)?;
+            println!("deleted {path}");
         }
         Cmd::Ls { path, device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, false)?;

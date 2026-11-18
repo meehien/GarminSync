@@ -30,6 +30,8 @@
   let maps = $state(null);
   let mapsFree = $state(null);
   let activities = $state(null);
+  let showHidden = $state(false);
+  let showActivities = $state(false);
   let showSettings = $state(false);
 
   const tabs = [
@@ -60,6 +62,17 @@
   let musicSize = $derived(music ? music.tracks.reduce((a, t) => a + t.size, 0) : 0);
   let selectedTracks = $derived(music ? music.tracks.filter((t) => musicSel[t.id]) : []);
   let unsaved = $derived(activities ? activities.filter((a) => !a.saved) : []);
+  // The watch's own list (OUT.BIN): what is in its menus, as Garmin Express shows it.
+  const CIQ_STORE = "7cd38736510a448088010dfe2f5944af";
+  const kindLabel = (e) =>
+    e.kind === 7 ? "music provider" : e.kind === 3 ? "watch face" : e.kind === 8 ? "activity" : (e.ciq ? "" : "built-in ") + (e.kind === 2 ? "glance" : "app");
+  const pendingMenu = (e) => apps?.pending_menu.find((p) => p[0] === e.uuid && p[1] === e.kind);
+  const shownInMenu = (e) => (pendingMenu(e) ? pendingMenu(e)[2] : e.in_menu);
+  let entries = $derived(apps ? apps.entries.filter((e) => match(e.name)) : []);
+  let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
+  let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
+  let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
+  let pendingCount = $derived(apps ? apps.pending_removal.length + apps.pending_menu.length : 0);
 
   function note(text) {
     const t = new Date().toLocaleTimeString(undefined, { hour12: false });
@@ -212,6 +225,35 @@
     try {
       await invoke("remove_apps", { id: selected, uuids: [a.uuid] });
       note(`${a.name} will be removed when the watch is disconnected`);
+    } catch (e) {
+      fail(e);
+    }
+    scanApps();
+  }
+
+  async function changeApps(changes, what) {
+    try {
+      await invoke("change_apps", { id: selected, changes });
+      note(`${what}: applied when the watch is disconnected`);
+    } catch (e) {
+      fail(e);
+    }
+    scanApps();
+  }
+
+  function entryAction(e) {
+    if (e.ciq) {
+      if (!confirm(`Remove ${e.name} from the watch? It is removed when you disconnect the watch.`)) return;
+      changeApps([{ op: "uninstall", uuid: e.uuid }], `remove ${e.name}`);
+    } else {
+      changeApps([{ op: "menu", uuid: e.uuid, kind: e.kind, in_menu: !shownInMenu(e) }], `${shownInMenu(e) ? "take out of the menu" : "add to the menu"}: ${e.name}`);
+    }
+  }
+
+  async function cancelChanges() {
+    try {
+      await invoke("cancel_app_changes", { id: selected });
+      note("pending app changes cancelled");
     } catch (e) {
       fail(e);
     }
@@ -540,7 +582,7 @@
               <div class="emptybox">No .prg or .iq files in these folders.</div>
             {/if}
           {/if}
-          <div class="sect"><h2>On the watch</h2>{#if apps}<span class="muted small">{apps.installed.length} installed</span>{/if}</div>
+          <div class="sect"><h2>On the watch</h2>{#if apps}<span class="muted small">{apps.installed.length} Connect IQ · {apps.entries.filter((e) => e.kind !== 8 && e.in_menu && !e.ciq).length} built-in in the menus</span>{/if}</div>
           {#if apps?.prg_files.length}
             <div class="list">
               {#each apps.prg_files as f (f.id)}
@@ -548,20 +590,31 @@
               {/each}
             </div>
           {/if}
-          {#if apps?.installed.length}
-            <div class="list">
-              {#each apps.installed.filter((a) => match(a.name)) as a (a.uuid)}
-                <div class="row">
-                  <Icon name={a.kind === 7 ? "music" : "apps"} size={18} />
-                  <div class="grow"><div class="t">{a.name}</div><div class="s">{a.kind === 7 ? "music provider" : a.kind === 2 ? "glance" : "app"} · version {a.version} · {fmtSize(a.size)}</div></div>
-                  {#if apps.pending_removal.includes(a.uuid)}<span class="chip warn">removed when disconnected</span>
-                  {:else if a.kind === 7}<button class="btn" disabled title="Music providers are removed on the watch or with Garmin Connect">Remove</button>
-                  {:else}<button class="btn" disabled={!!busy} onclick={() => removeApp(a)}>Remove</button>{/if}
-                </div>
-              {/each}
+          {#if pendingCount}
+            <div class="pendingbar"><span>{pendingCount} change{pendingCount === 1 ? "" : "s"} waiting: the watch applies them when you disconnect it.</span><button class="btn" disabled={!!busy} onclick={cancelChanges}>Cancel changes</button></div>
+          {/if}
+          {#snippet entryRow(e)}
+            <div class="row">
+              <span class:accent={e.ciq}><Icon name={e.kind === 7 ? "music" : e.kind === 8 ? "activity" : e.kind === 3 ? "watch" : "apps"} size={18} /></span>
+              <div class="grow">
+                <div class="t">{e.name}</div>
+                <div class="s">{[kindLabel(e), e.ciq ? `version ${e.version}` : "", e.ciq ? fmtSize(e.size) : ""].filter(Boolean).join(" · ")}</div>
+              </div>
+              {#if apps.pending_removal.includes(e.uuid)}<span class="chip warn">removed when disconnected</span>
+              {:else if pendingMenu(e)}<span class="chip warn">{pendingMenu(e)[2] ? "added" : "taken out"} when disconnected</span>
+              {:else if e.kind === 7}<button class="btn" disabled title="Music providers are removed on the watch">Remove</button>
+              {:else if e.uuid === CIQ_STORE}<button class="btn" disabled title="Garmin Express does not remove the Connect IQ Store either">Remove</button>
+              {:else if e.ciq}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)}>Remove</button>
+              {:else if e.in_menu}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title="Takes it out of the watch's menu; it can be added again">Remove</button>
+              {:else}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)}>Add</button>{/if}
             </div>
-          {:else if apps}
-            <div class="emptybox">No Connect IQ apps are installed on this watch.</div>
+          {/snippet}
+          {#if apps}
+            <div class="list">{#each menuApps as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>
+            <button class="fold" onclick={() => (showActivities = !showActivities)}>{showActivities ? "▾" : "▸"} Activities in the menu ({menuActivities.length})</button>
+            {#if showActivities}<div class="list">{#each menuActivities as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
+            <button class="fold" onclick={() => (showHidden = !showHidden)}>{showHidden ? "▾" : "▸"} Built-ins not in the menus ({notInMenu.length})</button>
+            {#if showHidden}<div class="list">{#each notInMenu as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
           {/if}
         {:else if tab === "backup"}
           <div class="sect"><h2>Backup</h2></div>
@@ -751,6 +804,9 @@
   .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
   .pick { cursor: pointer; }
+  .fold { align-self: flex-start; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 0; }
+  .fold:hover { color: var(--text); }
+  .pendingbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #6b5b00; border-radius: 6px; color: var(--warn); font-size: 12px; }
   .pick input { accent-color: var(--accent); }
 
   .output { flex: none; height: 150px; display: flex; flex-direction: column; border-top: 1px solid var(--line); background: var(--side); }

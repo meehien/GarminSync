@@ -12,7 +12,11 @@
 //! keep: field 3 -> field 5 -> repeated field 1, each with the UUID (1), kind
 //! (2) and the flags of OUT.BIN fields 4 and 9 (3, 4). The watch applies it
 //! when it is disconnected: an entry left out is removed, and the order of
-//! the list becomes the order on the watch. Garmin Express leaves music
+//! the list becomes the order on the watch. Garmin's own apps, glances and
+//! activities can not be removed, however their flag 3 (OUT.BIN field 4)
+//! says whether they are in the watch's menus: 0 in the menu, 1 not in it.
+//! Express takes a built-in out of the menu by setting it to 1 (seen with
+//! Nutrition on the same watch). Garmin Express leaves music
 //! providers (kind 7) out of the list and the watch keeps them, so they are
 //! left out here as well. Seen on a fenix 9 Pro (6.74) by removing a watch
 //! face with Express.
@@ -94,6 +98,44 @@ fn int_of(fs: &[(u64, Val)], f: u64) -> u64 {
         Val::Int(i) if *n == f => Some(*i),
         _ => None,
     }).unwrap_or(0)
+}
+
+/// One entry of OUT.BIN: a built-in or Connect IQ app, glance, watch face,
+/// music provider or activity.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Entry {
+    pub uuid: String,
+    pub kind: u64,
+    pub name: String,
+    /// In the watch's menus (field 4 is 0).
+    pub in_menu: bool,
+    /// A Connect IQ app (it has a file name), not one of Garmin's own.
+    pub ciq: bool,
+    pub version: u64,
+    pub size: u64,
+}
+
+/// Every entry of OUT.BIN, in the watch's order.
+pub fn entries(out_bin: &[u8]) -> Result<Vec<Entry>> {
+    let top = fields(out_bin)?;
+    let l1 = bytes_of(&top, 3).ok_or_else(|| anyhow::anyhow!("no list"))?;
+    let l2 = bytes_of(&fields(l1)?, 2).ok_or_else(|| anyhow::anyhow!("no list"))?.to_vec();
+    let mut out = Vec::new();
+    for (n, v) in fields(&l2)? {
+        if let (3, Val::Bytes(e)) = (n, v) {
+            let f = fields(e)?;
+            out.push(Entry {
+                uuid: bytes_of(&f, 1).map(hex::encode).unwrap_or_default(),
+                kind: int_of(&f, 2),
+                name: bytes_of(&f, 3).map(|b| String::from_utf8_lossy(b).trim().to_string()).unwrap_or_default(),
+                in_menu: int_of(&f, 4) == 0,
+                ciq: bytes_of(&f, 6).is_some_and(|b| !b.is_empty()),
+                version: int_of(&f, 5),
+                size: int_of(&f, 7),
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// The Connect IQ apps in OUT.BIN, one per app (an app with a glance is
@@ -182,23 +224,47 @@ fn keep_list_of_out(out_bin: &[u8]) -> Result<Vec<Keep>> {
     Ok(out)
 }
 
-/// IN.BIN that removes the apps with these UUIDs (hex) and keeps everything
-/// else in the order the watch has it. `pending` is an IN.BIN already on the
-/// watch, which then is the starting point so that earlier removals stay.
-pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]) -> Result<Vec<u8>> {
+/// A change for IN.BIN: uninstall a Connect IQ app (all its entries), or
+/// put an entry into the watch's menus or take it out.
+#[derive(Debug, Clone, serde::Deserialize, PartialEq)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Change {
+    Uninstall { uuid: String },
+    Menu { uuid: String, kind: u64, in_menu: bool },
+}
+
+/// IN.BIN with these changes, keeping every other entry as it is and in the
+/// order the watch has it. `pending` is an IN.BIN already on the watch,
+/// which then is the starting point so that earlier changes stay.
+pub fn change_request(out_bin: &[u8], pending: Option<&[u8]>, changes: &[Change]) -> Result<Vec<u8>> {
     let base = match pending {
         Some(p) => keep_list_of_in(p)?,
         None => keep_list_of_out(out_bin)?,
     };
-    let remove: Vec<String> = remove.iter().map(|r| r.to_ascii_lowercase()).collect();
-    if remove.iter().any(|r| r.starts_with("c0ffee15")) {
-        bail!("Garmin's own apps can not be removed");
+    let ciq: Vec<String> = entries(out_bin)?.into_iter().filter(|e| e.ciq).map(|e| e.uuid).collect();
+    for c in changes {
+        if let Change::Uninstall { uuid } = c {
+            if !ciq.iter().any(|u| u.eq_ignore_ascii_case(uuid)) {
+                bail!("{uuid} is not a Connect IQ app: Garmin's own apps can only be taken out of the menus");
+            }
+        }
     }
     let mut list = Vec::new();
     let mut kept = 0;
-    for (uuid, kind, f3, f4) in base {
-        if kind == 7 || remove.contains(&hex::encode(&uuid)) {
+    for (uuid, kind, mut f3, f4) in base {
+        let u = hex::encode(&uuid);
+        if kind == 7 {
             continue;
+        }
+        if changes.iter().any(|c| matches!(c, Change::Uninstall { uuid } if uuid.eq_ignore_ascii_case(&u))) {
+            continue;
+        }
+        for c in changes {
+            if let Change::Menu { uuid, kind: k, in_menu } = c {
+                if uuid.eq_ignore_ascii_case(&u) && *k == kind {
+                    f3 = if *in_menu { 0 } else { 1 };
+                }
+            }
         }
         let mut e = Vec::new();
         encode_bytes(1, &uuid, &mut e);
@@ -209,7 +275,7 @@ pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]
         kept += 1;
     }
     if kept == 0 {
-        bail!("the keep list would be empty");
+        bail!("the list would be empty");
     }
     let mut l1 = Vec::new();
     encode_bytes(5, &list, &mut l1);
@@ -218,11 +284,39 @@ pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]
     Ok(out)
 }
 
-/// UUIDs (hex) of the apps an IN.BIN already on the watch will remove when
-/// the watch is disconnected.
+/// IN.BIN that removes the Connect IQ apps with these UUIDs (hex).
+pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]) -> Result<Vec<u8>> {
+    let changes: Vec<Change> = remove.iter().map(|u| Change::Uninstall { uuid: u.clone() }).collect();
+    change_request(out_bin, pending, &changes)
+}
+
+/// What an IN.BIN on the watch will change when the watch is disconnected:
+/// the Connect IQ apps it removes, and (uuid, kind, in_menu) for the
+/// entries whose place in the menus it changes.
+pub fn pending_changes(out_bin: &[u8], in_bin: &[u8]) -> Result<(Vec<String>, Vec<(String, u64, bool)>)> {
+    let keep = keep_list_of_in(in_bin)?;
+    let mut removed = Vec::new();
+    let mut menu = Vec::new();
+    for e in entries(out_bin)? {
+        if e.kind == 7 {
+            continue;
+        }
+        match keep.iter().find(|k| hex::encode(&k.0) == e.uuid && k.1 == e.kind) {
+            None => {
+                if !removed.contains(&e.uuid) {
+                    removed.push(e.uuid.clone());
+                }
+            }
+            Some(k) if (k.2 == 0) != e.in_menu => menu.push((e.uuid.clone(), e.kind, k.2 == 0)),
+            _ => {}
+        }
+    }
+    Ok((removed, menu))
+}
+
+/// UUIDs (hex) of the apps an IN.BIN already on the watch will remove.
 pub fn pending_removals(out_bin: &[u8], in_bin: &[u8]) -> Result<Vec<String>> {
-    let keep: Vec<String> = keep_list_of_in(in_bin)?.into_iter().map(|k| hex::encode(k.0)).collect();
-    Ok(parse(out_bin)?.into_iter().filter(|a| a.kind != 7 && !keep.contains(&a.uuid)).map(|a| a.uuid).collect())
+    Ok(pending_changes(out_bin, in_bin)?.0)
 }
 
 #[cfg(test)]
@@ -290,5 +384,29 @@ mod tests {
         let inb2 = removal_request(&out, Some(&inb), &[hex::encode([7u8; 16])]).unwrap();
         assert_eq!(keep_list_of_in(&inb2).unwrap().len(), 1);
         assert!(removal_request(&out, None, &[hex::encode(g)]).is_err());
+    }
+
+    #[test]
+    fn menu_changes_flip_the_flag_of_built_ins() {
+        let mut list = vec![0x08, 0x01, 0x10, 0x1c];
+        let mut g = [0u8; 16];
+        g[..4].copy_from_slice(&[0xc0, 0xff, 0xee, 0x15]);
+        list.extend(entry(g, 1, "Weather ", ""));
+        list.extend(entry(g, 2, "Weather ", ""));
+        list.extend(entry([7; 16], 1, "WhatsApp ", "GBHN1507"));
+        let out = field(3, &field(2, &list));
+        let es = entries(&out).unwrap();
+        assert_eq!(es.len(), 3);
+        assert!(es.iter().all(|e| e.in_menu));
+        let u = hex::encode(g);
+        // Take the Weather glance (kind 2) out of the menus, keep the app.
+        let inb = change_request(&out, None, &[Change::Menu { uuid: u.clone(), kind: 2, in_menu: false }]).unwrap();
+        let k = keep_list_of_in(&inb).unwrap();
+        assert_eq!(k.iter().map(|k| (k.1, k.2)).collect::<Vec<_>>(), vec![(1, 0), (2, 1), (1, 0)]);
+        let (removed, menu) = pending_changes(&out, &inb).unwrap();
+        assert!(removed.is_empty());
+        assert_eq!(menu, vec![(u.clone(), 2, false)]);
+        // A built-in can not be uninstalled.
+        assert!(change_request(&out, None, &[Change::Uninstall { uuid: u }]).is_err());
     }
 }

@@ -16,6 +16,7 @@ One row per feature, with the issue and branch it came from.
 | Window opens on the monitor with the cursor, at its last place on its monitor (kept in settings.json) | done; desktop check pending | #6 | feat/6-window-place |
 | Apps installed on the watch (from GARMIN/Apps/OUT.BIN) | done, tested with a fenix 9 Pro's OUT.BIN | #7 | feat/7-device-content |
 | Remove installed Connect IQ apps (keep list in GARMIN/Apps/IN.BIN) | done; same 227 entries as Express's IN.BIN for one removal, watch removed the app | #10 | feat/10-remove-apps |
+| The watch's whole app list as in Express; built-ins taken out of the menus or put back; cancel pending changes | done; same IN.BIN entries as Express for Nutrition; desktop check pending | #11 | feat/11-full-app-list |
 | Music: list, add files and folders, remove | done; copying needs a desktop check | #7 | feat/7-device-content |
 | Maps: list with names from the .img header, add and remove the user's own maps | done; Garmin map updates planned | #7 | feat/7-device-content |
 | Activities: list with FIT summaries, save to a folder (also on connect), send courses and workouts | done; Garmin Connect upload planned | #7 | feat/7-device-content |
