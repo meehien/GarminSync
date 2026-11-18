@@ -59,6 +59,9 @@ struct UpdateList {
     /// Why the Connect IQ apps were not checked (not signed in, or the
     /// error), empty when they were.
     apps_note: String,
+    /// Offers to install without asking: files the installed maps need
+    /// that are missing and were not put back before.
+    auto_repair: Vec<String>,
 }
 
 fn lang_of(st: &State<'_, AppState>) -> String {
@@ -109,6 +112,9 @@ fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<Vec<upda
                 notes: if i.permissions_changed { vec!["This version asks for new permissions.".into()] } else { vec![] },
                 removable: false,
                 info: None,
+                needed_by: vec![],
+                missing: false,
+                shares_with: vec![],
             })
         })
         .collect())
@@ -137,6 +143,11 @@ struct Settings {
     /// What GarminSync installed, by app UUID, so that a changed build in a
     /// folder can be offered as an update.
     installed_builds: std::collections::HashMap<String, InstalledBuild>,
+    /// Files the maps need that GarminSync put back by itself, as
+    /// "<unit id>|<offer key>". A file is put back automatically only once, so
+    /// that GarminSync and the watch do not undo each other; the entry goes
+    /// when the file is on the watch again.
+    auto_repaired: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -306,16 +317,30 @@ fn check_for(id: &str, language: &str, write: bool) -> Result<(mtp::Device, upda
     let mut check = updates::Check::run(&svc, &x).map_err(err)?;
     // A file that can not be read here leaves its part offered, as before.
     let _ = garminsync_core::install::mark_present(&dev, &mut check);
+    // Without the listing no needed file counts as missing.
+    let _ = garminsync_core::install::look_at_map_files(&dev, &mut check);
     Ok((dev, svc, check))
 }
 
 #[tauri::command]
-async fn check_updates(st: State<'_, AppState>, id: String) -> Result<UpdateList, String> {
+async fn check_updates(app: AppHandle, st: State<'_, AppState>, id: String) -> Result<UpdateList, String> {
     let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
     tauri::async_runtime::spawn_blocking(move || {
         let (dev, _, c) = check_for(&id, &lang, false)?;
         let maps = if c.maps.is_empty() && c.map_reinstalls.is_empty() { c.map_type.clone() } else { "universal".into() };
         let mut offers = c.offers();
+        let auto_repair = {
+            let st = app.state::<AppState>();
+            let mut s = st.settings.lock().unwrap();
+            let unit = format!("{}|", c.xml.unit_id);
+            let missing: Vec<String> = offers.iter().filter(|o| o.missing).map(|o| o.key.clone()).collect();
+            let before = s.auto_repaired.len();
+            s.auto_repaired.retain(|k| !k.starts_with(&unit) || missing.iter().any(|m| *k == format!("{unit}{m}")));
+            if s.auto_repaired.len() != before {
+                let _ = save(&st, &s);
+            }
+            missing.into_iter().filter(|m| !s.auto_repaired.contains(&format!("{unit}{m}"))).collect()
+        };
         let apps_note = match app_offers(&dev, &c.xml, &lang) {
             Ok(a) => {
                 offers.extend(a);
@@ -323,7 +348,7 @@ async fn check_updates(st: State<'_, AppState>, id: String) -> Result<UpdateList
             }
             Err(e) => e,
         };
-        Ok(UpdateList { offers, maps, apps_note })
+        Ok(UpdateList { offers, maps, apps_note, auto_repair })
     })
     .await
     .map_err(err)?
@@ -483,7 +508,7 @@ async fn install(app: AppHandle, st: State<'_, AppState>, id: String, keys: Vec<
     let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
     tauri::async_runtime::spawn_blocking(move || {
         let salt = garminsync_core::keys::load().download_salt;
-        if salt.is_empty() && keys.iter().any(|k| k.starts_with("map:")) {
+        if salt.is_empty() && keys.iter().any(|k| k.starts_with("map:") || k.starts_with("file:")) {
             return Err("Map downloads need Garmin's service keys: import them in Settings first.".to_string());
         }
         let (dev, svc, check) = check_for(&id, &lang, true)?;
@@ -493,6 +518,19 @@ async fn install(app: AppHandle, st: State<'_, AppState>, id: String, keys: Vec<
             P::Installed { part } => emit(&app, "install", "installed", part, 1, 1, ""),
         };
         install(&dev, &svc, &check, &keys, &salt, &mut progress).map_err(err)?;
+        // Missing files that were put back now are not put back by themselves again.
+        let repaired: Vec<String> =
+            check.offers().into_iter().filter(|o| o.missing && keys.contains(&o.key)).map(|o| format!("{}|{}", check.xml.unit_id, o.key)).collect();
+        if !repaired.is_empty() {
+            let st = app.state::<AppState>();
+            let mut s = st.settings.lock().unwrap();
+            for r in repaired {
+                if !s.auto_repaired.contains(&r) {
+                    s.auto_repaired.push(r);
+                }
+            }
+            let _ = save(&st, &s);
+        }
         // Store apps: the versions to ask for come from the store's update check.
         let apps: Vec<&String> = keys.iter().filter(|k| k.starts_with("app:")).collect();
         if !apps.is_empty() {

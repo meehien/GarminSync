@@ -71,6 +71,24 @@ pub fn mark_present(dev: &Device, check: &mut Check) -> Result<Vec<String>> {
     Ok(marked)
 }
 
+/// Lists the folders the installed maps keep their files in (Garmin and
+/// Garmin/SID), so the check can tell which needed files are missing.
+pub fn look_at_map_files(dev: &Device, check: &mut Check) -> Result<()> {
+    let mut dirs: Vec<String> = check.needed_files().iter().map(|(p, ..)| split(p).0.to_string()).collect();
+    dirs.sort();
+    dirs.dedup();
+    let mut present = std::collections::HashSet::new();
+    for d in dirs {
+        if let Some(o) = dev.find(&d)? {
+            for f in dev.children(&o.id)?.into_iter().filter(|f| !f.is_folder) {
+                present.insert(format!("{d}/{}", f.name).to_ascii_lowercase());
+            }
+        }
+    }
+    check.present = Some(present);
+    Ok(())
+}
+
 /// Installs the offers named by `keys` (Offer::key): software parts with
 /// their metadata entries, then maps. `salt` is the download token salt.
 pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
@@ -87,6 +105,15 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
             let (d, n) = f.target();
             put(dev, &if d.is_empty() { n } else { format!("{d}/{n}") }, &local, part, progress)?;
         }
+        progress(Progress::Installed { part });
+    }
+    // Files the installed maps need that the watch no longer has.
+    let needed = check.needed_files();
+    for key in keys.iter().filter_map(|k| k.strip_prefix("file:")) {
+        let Some((_, c, r, _)) = needed.iter().find(|(p, ..)| p == key) else { bail!("{key}: no installed map needs it") };
+        let part = c.file_name.as_str();
+        let local = cache::fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
+        put(dev, &c.file_name, &local, part, progress)?;
         progress(Progress::Installed { part });
     }
     for key in keys.iter().filter(|k| k.starts_with("map:")) {

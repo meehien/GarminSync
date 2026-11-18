@@ -34,4 +34,5 @@ One row per feature, with the issue and branch it came from.
 | Garmin sign-in in its own window (SSO ticket -> Connect OAuth1 token, DPAPI in GarminSyncData); Connect IQ store app updates through the device message queue; registration asked each time | sign-in works (ticket from sso.garmin.com/sso/embed); app update not run yet | #23 | feat/23-sign-in |
 | Map details: type, region, version, size, files, data source, coverage picture (cached) | done in the UI mock | #24 | feat/23-sign-in |
 | Busy state cleared after a map removal; reads that fail while the watch is busy after connecting run again when their tab is opened; account name instead of the Connect GUID | done | #25 | fix/25-busy-state |
+| Files the installed maps need are checked at every check; missing ones (the watch deletes a removed map's files at disconnect, shared ones too) go back by themselves once each; Maps tab and remove dialog say what removal touches | done in the UI mock; on the watch DA69900.sid was put back by hand with the CLI | #26 | feat/26-map-files |
 | fenix 6 Pro | not tested yet | | |

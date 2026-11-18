@@ -257,7 +257,10 @@
   }
 
   async function removeGarminMap(o) {
-    if (!(await ask(`Remove ${o.name} (${fmtSize(o.size)}) from the watch? It can be installed again from this tab.`, { title: "GarminSync", kind: "warning" }))) return;
+    const shared = o.shares_with.length
+      ? ` It shares files with ${o.shares_with.join(", ")}: those stay, and if the watch deletes them anyway when it is disconnected, GarminSync puts them back the next time it is connected.`
+      : "";
+    if (!(await ask(`Remove ${o.name} (${fmtSize(o.size)}) from the watch?${shared} The map can be installed again from this tab at any time.`, { title: "GarminSync", kind: "warning" }))) return;
     error = "";
     outputOpen = true;
     busy = { job: "maps", stage: "start", part: o.name, done: 0, total: 0, message: "" };
@@ -439,6 +442,16 @@
     try {
       upd = await invoke("check_updates", { id: selected });
       note(`${upd.offers.filter((o) => o.action === "Update").length} updates, ${upd.offers.length} items checked`);
+      // Files the installed maps need that the watch deleted (it does so for
+      // the files of a removed map, shared ones included) go back by
+      // themselves, once each; the install checks again afterwards.
+      const repair = upd.offers.filter((o) => upd.auto_repair.includes(o.key));
+      if (repair.length && !busy) {
+        note(`putting back what the maps need: ${repair.map((o) => o.name).join(", ")}`);
+        checking = false;
+        await installOffers(repair);
+        return;
+      }
     } catch (e) {
       failRead(e, "update check");
     }
@@ -897,7 +910,7 @@
             <h2>{["Garmin maps", upd ? `${garminMaps.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
             <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
           </div>
-          {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch.</div>{/if}
+          {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Remove takes a map off the watch and Install brings it back at any time; maps marked built in stay. Files a map shares with other maps are kept, and if the watch deletes them when it is disconnected, GarminSync puts them back at the next connection. Click a map's name for what it covers.</div>{/if}
           {#if !upd}
             <div class="emptybox">{checking ? "Asking Garmin's map service…" : "Check to see the Garmin maps for this watch."}</div>
           {:else if upd.maps !== "universal"}
@@ -992,8 +1005,10 @@
   <div class="row">
     <span class:accent={o.action === "Update" && !pend(o)}><Icon name={o.map ? "map" : o.key.startsWith("app:") ? "apps" : "update"} size={18} /></span>
     <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.part, fmtSize(o.size)].join(" · ")}</div>
+      {#if o.needed_by.length}<div class="s">Needed by {o.needed_by.length > 3 ? `${o.needed_by.slice(0, 3).join(", ")} and ${o.needed_by.length - 3} more` : o.needed_by.join(", ")}</div>{/if}
       {#if o.notes.length}<div class="s">{o.notes.slice(0, 3).join(" ")}</div>{/if}</div>
     {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
+    {:else if o.missing}<span class="chip warn" title="An installed map needs this file and it is not on the watch">missing</span>
     {:else}<span class="chip" class:info={o.action === "Update"}>{o.key.startsWith("app:") ? `update to ${o.offered}` : o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
       {#if button}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.action === "Available" ? "Install" : "Reinstall"}</button>{/if}{/if}
   </div>
@@ -1017,7 +1032,7 @@
       {#if previews[o.key]}<button class="linkish thumb" class:big={bigPreview} onclick={() => (bigPreview = !bigPreview)} title={bigPreview ? "Smaller" : "Larger"}><img src={previews[o.key]} alt={`Area covered by ${o.name}`} /></button>
       {:else if o.info.preview_url && previews[o.key] !== ""}<div class="muted small thumb">Loading the coverage…</div>{/if}
       <div class="facts">
-        {#each [["Type", o.info.kind], ["Region", o.info.region], ["Version", o.installed && o.installed !== o.offered ? `${o.installed} on the watch, ${o.offered} offered` : o.offered], ["Size", fmtSize(o.size) + (o.action === "Available" && mapsFree != null ? (o.size > mapsFree ? " (more than the free space)" : ` (${fmtSize(mapsFree)} free)`) : "")], ["Contains", o.info.parts.map(([k, n]) => `${partNames[k] ?? k} ${fmtSize(n)}`).join(", ")], ["Data", o.info.source.split(", ").map((x) => sources[x] ?? x).join(", ")]].filter(([, v]) => v) as [k, v]}
+        {#each [["Type", o.info.kind], ["Region", o.info.region], ["Version", o.installed && o.installed !== o.offered ? `${o.installed} on the watch, ${o.offered} offered` : o.offered], ["Size", fmtSize(o.size) + (o.action === "Available" && mapsFree != null ? (o.size > mapsFree ? " (more than the free space)" : ` (${fmtSize(mapsFree)} free)`) : "")], ["Contains", o.info.parts.map(([k, n]) => `${partNames[k] ?? k} ${fmtSize(n)}`).join(", ")], ["Data", o.info.source.split(", ").map((x) => sources[x] ?? x).join(", ")], ["Shares files with", o.shares_with.join(", ")], ["Removable", o.action === "Available" ? "" : o.removable ? "yes" : "no, Garmin keeps it on the watch"]].filter(([, v]) => v) as [k, v]}
           <span class="k">{k}</span><span>{v}</span>
         {/each}
       </div>

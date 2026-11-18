@@ -1,15 +1,15 @@
 // Stand-in for the Tauri backend so the built UI can be checked in a browser
 // (build/ui-shots.js). Data shaped like a real Fenix 9 with two updates.
 let cbs = {}, n = 0;
-const offer = (o) => ({ map: false, installed: null, notes: [], target: "", removable: !!o.map, key: o.map ? `map:${o.part}` : o.part, ...o });
-const updateList = { maps: "universal", apps_note: "", offers: [
+const offer = (o) => ({ map: false, installed: null, notes: [], target: "", needed_by: [], missing: false, shares_with: [], removable: !!o.map, key: o.map ? `map:${o.part}` : o.part, ...o });
+const updateList = { maps: "universal", apps_note: "", auto_repair: [], offers: [
   offer({ part: "006-V4955-00", name: "fenix 9 Pro Solar, 47mm - System Software Bundle", installed: "6.74", offered: "6.80", action: "Update", size: 78726701, target: "Garmin/GUPDATE.GSP" }),
-  offer({ part: "006-DA699-00", name: "Etyp DA69900.sid", offered: "2.70", action: "Update", size: 1735829, target: "Garmin/SID/DA69900.sid" }),
+  offer({ part: "006-DA699-00", name: "Etyp DA69900.sid", offered: "2.70", action: "Update", size: 1735829, target: "Garmin/SID/DA69900.sid", needed_by: ["TopoActive Central Europe", "TopoActive Western Europe", "TopoActive Eastern Europe", "TopoActive North Africa"], missing: true }),
   offer({ part: "006-D7672-14", map: true, name: "Garmin Ski Map", installed: "26.20", offered: "2026.30", action: "Update", size: 43700000, target: "Garmin/gmapski.img" }),
   offer({ part: "Connect IQ", key: "app:4fe33ce0-1122-3344-5566-778899aabbcc", name: "Weather Radar", installed: "41", offered: "2.4.0", action: "Update", size: 182000 }),
   offer({ part: "006-F0114-00", map: true, name: "Base maps", installed: "9.10", offered: "9.10", action: "Reinstall", size: 53891072, removable: false }),
   offer({ part: "006-DA681-02", map: true, name: "TopoActive Japan", offered: "2026.10", action: "Available", size: 1457900000, info: { kind: "TopoActive", region: "Japan", product: "Japan Topo Active", parts: [["PreProgrammedNamedMaps", 941408256], ["TopoActiveInstaSearch", 69393089], ["SubRegionDEMMaps", 86751232], ["PreProgrammedRDA", 358645760], ["Etyp", 1735829]], preview_url: "https://download.garmin.com/x/image.png", source: "osm" } }),
-  offer({ part: "006-D9486-08", map: true, name: "TopoActive Central Europe", installed: "26.11", offered: "2026.11", action: "Reinstall", size: 5264500000 }),
+  offer({ part: "006-D9486-08", map: true, name: "TopoActive Central Europe", installed: "26.11", offered: "2026.11", action: "Reinstall", size: 5264500000, shares_with: ["TopoActive Eastern Europe", "TopoActive Western Europe"] }),
   offer({ part: "006-D8352-00", name: "Exercise to muscle mapping", installed: "3.02", offered: "3.01", action: "Reinstall", size: 82082 }),
 ] };
 window.__TAURI_INTERNALS__ = {

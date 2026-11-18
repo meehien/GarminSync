@@ -457,6 +457,14 @@ pub struct Offer {
     pub removable: bool,
     /// What the map service says about a map.
     pub info: Option<MapInfo>,
+    /// The installed maps that need this file.
+    pub needed_by: Vec<String>,
+    /// A file the installed maps need which is not on the watch (the watch
+    /// deletes the files of a removed map when it is disconnected, shared
+    /// ones included).
+    pub missing: bool,
+    /// For a map on the watch: the other maps that use some of its files.
+    pub shares_with: Vec<String>,
 }
 
 /// What the map service says about a map, to choose which to install.
@@ -500,6 +508,9 @@ pub struct Check {
     pub software: Vec<SoftwareUpdate>,
     pub maps: Vec<UniversalMap>,
     pub map_reinstalls: Vec<UniversalMap>,
+    /// The files in the map folders of the watch ("/" separated, lower case),
+    /// when they were looked at (install::look_at_map_files).
+    pub present: Option<std::collections::HashSet<String>>,
 }
 
 impl Check {
@@ -519,7 +530,40 @@ impl Check {
         } else {
             (vec![], vec![])
         };
-        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls })
+        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls, present: None })
+    }
+
+    /// The maps on the watch, as the service sees them.
+    pub fn installed_maps(&self) -> Vec<&UniversalMap> {
+        let mut out: Vec<&UniversalMap> = self.map_reinstalls.iter().filter(|m| m.installation_state != 0).collect();
+        for m in self.maps.iter().filter(|m| m.installation_state != 0) {
+            if !out.iter().any(|o| o.key() == m.key()) {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    /// Every file the installed maps need ("/" separated, lower case), with
+    /// the file and the names of the maps that need it.
+    pub fn needed_files(&self) -> Vec<(String, Content, Remote, Vec<String>)> {
+        let mut out: Vec<(String, Content, Remote, Vec<String>)> = Vec::new();
+        for m in self.installed_maps() {
+            for (c, r) in m.files().unwrap_or_default() {
+                let path = c.file_name.replace('\\', "/").to_ascii_lowercase();
+                match out.iter_mut().find(|(p, ..)| *p == path) {
+                    Some(e) => e.3.push(m.display_name.clone()),
+                    None => out.push((path, c, r, vec![m.display_name.clone()])),
+                }
+            }
+        }
+        out
+    }
+
+    /// A needed file that is not on the watch (only known once the map
+    /// folders were looked at).
+    fn missing(&self, path: &str) -> bool {
+        self.present.as_ref().is_some_and(|p| !p.contains(&path.to_ascii_lowercase()))
     }
 
     /// The metadata entry that goes with a software part.
@@ -551,9 +595,43 @@ impl Check {
                     notes: u.release_notes.iter().flat_map(|n| n.change_log.clone()).collect(),
                     removable: false,
                     info: None,
+                    needed_by: vec![],
+                    missing: false,
+                    shares_with: vec![],
                 }
             })
             .collect();
+        // Files the installed maps need: the software offer for the same file
+        // says which maps need it, and a missing file without one becomes an
+        // offer of its own.
+        for (path, c, r, maps) in self.needed_files() {
+            let missing = self.missing(&path);
+            match out.iter_mut().find(|o| o.target.to_ascii_lowercase() == path) {
+                Some(o) => {
+                    o.needed_by = maps;
+                    o.missing = missing;
+                }
+                None if missing => out.push(Offer {
+                    key: format!("file:{path}"),
+                    map: false,
+                    name: c.file_name.rsplit('/').next().unwrap_or(&c.file_name).to_string(),
+                    part: c.part_number.clone(),
+                    installed: None,
+                    offered: String::new(),
+                    action: Action::Update,
+                    size: r.size,
+                    target: c.file_name.clone(),
+                    notes: vec![],
+                    removable: false,
+                    info: None,
+                    needed_by: maps,
+                    missing: true,
+                    shares_with: vec![],
+                }),
+                None => {}
+            }
+        }
+        let needed = self.needed_files();
         let map_offer = |m: &UniversalMap, action: Action| Offer {
             key: m.key(),
             map: true,
@@ -567,6 +645,21 @@ impl Check {
             notes: vec![],
             removable: action != Action::Available && m.can_uninstall,
             info: Some(m.info()),
+            needed_by: vec![],
+            missing: false,
+            // Other maps on the watch that use some of the same files.
+            shares_with: if action == Action::Available {
+                vec![]
+            } else {
+                let mut names: Vec<String> = needed
+                    .iter()
+                    .filter(|(_, _, _, maps)| maps.contains(&m.display_name))
+                    .flat_map(|(_, _, _, maps)| maps.iter().filter(|n| **n != m.display_name).cloned())
+                    .collect();
+                names.sort();
+                names.dedup();
+                names
+            },
         };
         for m in &self.maps {
             match (m.installation_state, m.is_reinstall) {
@@ -725,6 +818,7 @@ mod tests {
             software: vec![sw("006-A", "Firmware", false), sw("006-A-META", "UpdateMetadata", false), sw("006-B", "Firmware", true)],
             maps: vec![map("006-U", 1, false), map("006-N", 0, false), map("006-R", 1, true), map("006-W", 3, false)],
             map_reinstalls: vec![map("006-R", 1, true), map("006-U", 1, true)],
+            present: Some(["garmin/m.img".to_string()].into_iter().collect()),
         };
         assert!(Check::universal_maps("UniversalDetect", &check.xml));
         let o = check.offers();
@@ -743,5 +837,10 @@ mod tests {
         assert_eq!(files[0].1.md5, "d7271f72890e8135a14da408a0b3f66d");
         assert_eq!(files[1].1.urls, ["https://d/s.sid"]);
         assert!(check.map("map:006-R").unwrap().is_reinstall);
+        // The three installed test maps use Garmin/SID/s.sid, which is not on the watch.
+        let s = o.iter().find(|o| o.key == "file:garmin/sid/s.sid").unwrap();
+        assert!(s.missing && s.needed_by.len() == 3, "{s:?}");
+        assert_eq!(o.iter().find(|o| o.key == "map:006-U").unwrap().shares_with, ["006-R", "006-W"]);
+        assert!(o.iter().find(|o| o.key == "map:006-N").unwrap().shares_with.is_empty());
     }
 }
