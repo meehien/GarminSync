@@ -28,4 +28,6 @@ One row per feature, with the issue and branch it came from.
 | Garmin's service keys in Settings (garmin-keys.json in GarminSyncData), imported from an installed Garmin Express or typed in; `GarminSync-cli import-keys`, `keys` | done; import checked with Express 7.29.1 | #17 | feat/17-garmin-keys |
 | One Updates tab: software (device-software/v1/updates) and universal maps (update, add, reinstall with activation and unlocks); the CLI `check`/`update` the same | done; check verified live for a fenix 9 Pro (3 Etyp updates, 18 maps to add, 11 installed); no map install run yet | #18 | feat/18-updates-tab |
 | No filter box in the title bar (the lists are short) | done | #19 | fix/19-filter-box |
+| After an install or map removal the item shows "applied at disconnect" (the watch updates GarminDevice.xml only then); Apps badges count app updates only; errors name the action and the WPD step | done | #20 | fix/20-install-state |
+| Maps tab: Garmin maps with update and remove (removable ones only, as Express), maps to add, own .img files | done in the UI mock; remove and install not run on the watch yet | #21 | fix/20-install-state |
 | fenix 6 Pro | not tested yet | | |

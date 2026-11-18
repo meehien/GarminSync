@@ -149,7 +149,7 @@ impl Device {
     pub fn children(&self, parent: &str) -> Result<Vec<Object>> {
         let mut ids = Vec::new();
         unsafe {
-            let e = self.content.EnumObjects(0, &HSTRING::from(parent), None)?;
+            let e = self.content.EnumObjects(0, &HSTRING::from(parent), None).with_context(|| format!("list {parent}"))?;
             loop {
                 let mut batch = [PWSTR::null(); 64];
                 let mut got = 0u32;
@@ -160,7 +160,7 @@ impl Device {
                 if hr == S_FALSE || got == 0 {
                     break;
                 }
-                hr.ok()?;
+                hr.ok().with_context(|| format!("list {parent}"))?;
             }
         }
         ids.iter().map(|id| self.object(id)).collect()
@@ -168,7 +168,7 @@ impl Device {
 
     pub fn object(&self, id: &str) -> Result<Object> {
         unsafe {
-            let v = self.props.GetValues(&HSTRING::from(id), None)?;
+            let v = self.props.GetValues(&HSTRING::from(id), None).with_context(|| format!("properties of {id}"))?;
             let name = v
                 .GetStringValue(&WPD_OBJECT_ORIGINAL_FILE_NAME)
                 .or_else(|_| v.GetStringValue(&WPD_OBJECT_NAME))
@@ -190,7 +190,7 @@ impl Device {
     pub fn properties(&self, id: &str) -> Result<Vec<(String, String)>> {
         let mut out = Vec::new();
         unsafe {
-            let v = self.props.GetValues(&HSTRING::from(id), None)?;
+            let v = self.props.GetValues(&HSTRING::from(id), None).with_context(|| format!("properties of {id}"))?;
             let mut n = 0u32;
             v.GetCount(&mut n)?;
             for i in 0..n {
@@ -222,7 +222,8 @@ impl Device {
                 STGM_READ.0,
                 &mut optimal,
                 &mut stream,
-            )?;
+            )
+            .with_context(|| format!("read {id}"))?;
             let stream = stream.ok_or_else(|| anyhow!("no stream"))?;
             let mut buf = vec![0u8; (optimal as usize).clamp(64 * 1024, 4 * 1024 * 1024)];
             let mut total = 0u64;
@@ -300,7 +301,7 @@ impl Device {
         unsafe {
             let mut optimal = 0u32;
             let mut stream: Option<IStream> = None;
-            self.resources.GetStream(&HSTRING::from(id), &WPD_RESOURCE_DEFAULT, STGM_READ.0, &mut optimal, &mut stream)?;
+            self.resources.GetStream(&HSTRING::from(id), &WPD_RESOURCE_DEFAULT, STGM_READ.0, &mut optimal, &mut stream).with_context(|| format!("read {id}"))?;
             let stream = stream.ok_or_else(|| anyhow!("no stream"))?;
             let mut buf = vec![0u8; n];
             let mut got = 0usize;
@@ -410,7 +411,7 @@ impl Device {
                 CoCreateInstance(&PortableDevicePropVariantCollection, None, CLSCTX_INPROC_SERVER)?;
             let pv = PROPVARIANT::from(id);
             ids.Add(&pv)?;
-            self.content.Delete(PORTABLE_DEVICE_DELETE_NO_RECURSION.0 as u32, &ids, std::ptr::null_mut())?;
+            self.content.Delete(PORTABLE_DEVICE_DELETE_NO_RECURSION.0 as u32, &ids, std::ptr::null_mut()).with_context(|| format!("delete {id}"))?;
             Ok(())
         }
     }

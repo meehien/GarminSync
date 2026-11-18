@@ -54,7 +54,13 @@
   const fmtKm = (m) => (m == null || m === 0 ? "" : (m / 1000).toFixed(m >= 10000 ? 1 : 2) + " km");
 
   let current = $derived(devices.watches.find((w) => w.id === selected));
-  let updatesOnly = $derived(upd ? upd.offers.filter((o) => o.action === "Update") : []);
+  // What was installed or removed in this connection: the watch takes it in
+  // (and updates GarminDevice.xml) only once it is disconnected, so until then
+  // a check still reports the old state. Keyed "<device id>|<offer key>".
+  let pending = $state({});
+  const pend = (o) => pending[`${selected}|${o.key}`];
+  let updatesOnly = $derived(upd ? upd.offers.filter((o) => o.action === "Update" && !pend(o)) : []);
+  let garminMaps = $derived(upd ? upd.offers.filter((o) => o.map && (o.action === "Update" || o.action === "Reinstall")) : []);
   let newMaps = $derived(upd ? upd.offers.filter((o) => o.action === "Available") : []);
   let reinstalls = $derived(upd ? upd.offers.filter((o) => o.action === "Reinstall").sort((a, b) => b.map - a.map) : []);
   let downloadSize = $derived(updatesOnly.reduce((a, o) => a + o.size, 0));
@@ -87,6 +93,8 @@
     if (f.build_size != null && e.size && e.size !== f.build_size) return "update";
     return "installed";
   };
+  // The badges count the apps whose build in a folder differs from the watch's.
+  let appUpdates = $derived(apps ? apps.found.filter((f) => installedState(f) === "update") : []);
   let pendingCount = $derived(apps ? apps.pending_removal.length + apps.pending_menu.length : 0);
 
   function note(text) {
@@ -94,8 +102,9 @@
     log = [...log.slice(-199), `${t} ${text}`];
   }
 
-  function fail(e) {
-    error = String(e);
+  /// Shows an error with the action it came from, e.g. "maps: ...".
+  function fail(e, what) {
+    error = what ? `${what}: ${e}` : String(e);
     note("error: " + error);
   }
 
@@ -103,6 +112,7 @@
     const before = devices.watches.map((w) => w.id).join();
     devices = d;
     if (d.watches.map((w) => w.id).join() !== before) note(`${d.watches.length} watch(es) connected`);
+    pending = Object.fromEntries(Object.entries(pending).filter(([k]) => d.watches.some((w) => k.startsWith(w.id + "|"))));
     if (!d.watches.find((w) => w.id === selected)) select(d.watches[0]?.id ?? null);
   }
 
@@ -110,7 +120,7 @@
     try {
       setDevices(await invoke("devices"));
     } catch (e) {
-      fail(e);
+      fail(e, "refresh");
     }
   }
 
@@ -129,7 +139,7 @@
       info = await invoke("device_info", { id });
       note(`${info.description}: software ${info.software}`);
     } catch (e) {
-      fail(e);
+      fail(e, "device");
       return;
     }
     // As Express does, check for updates and look at the app folders as soon as a watch is there.
@@ -147,7 +157,7 @@
     try {
       music = await invoke("music_list", { id: selected });
     } catch (e) {
-      fail(e);
+      fail(e, "load music");
     }
   }
 
@@ -167,7 +177,7 @@
       await invoke("delete_files", { id: selected, ids });
       note(`removed ${ids.length} music file(s)`);
     } catch (e) {
-      fail(e);
+      fail(e, "remove tracks");
     }
     musicSel = {};
     loadMusic();
@@ -177,7 +187,7 @@
     try {
       [maps, mapsFree] = await invoke("maps_list", { id: selected });
     } catch (e) {
-      fail(e);
+      fail(e, "load maps");
     }
   }
 
@@ -189,13 +199,27 @@
     loadMaps();
   }
 
+  async function removeGarminMap(o) {
+    if (!(await ask(`Remove ${o.name} (${fmtSize(o.size)}) from the watch? It can be installed again from this tab.`, { title: "GarminSync", kind: "warning" }))) return;
+    error = "";
+    outputOpen = true;
+    try {
+      await invoke("remove_map", { id: selected, key: o.key });
+      pending[`${selected}|${o.key}`] = "removed";
+      note("removed map " + o.name);
+    } catch (e) {
+      fail(e, "remove map");
+    }
+    loadMaps();
+  }
+
   async function removeMap(m) {
     if (!confirm(`Remove ${m.name ?? m.file_name} from the watch?`)) return;
     try {
       await invoke("map_delete", { id: selected, fileName: m.file_name });
       note("removed map " + m.file_name);
     } catch (e) {
-      fail(e);
+      fail(e, "remove map");
     }
     loadMaps();
   }
@@ -204,7 +228,7 @@
     try {
       activities = await invoke("activities_list", { id: selected });
     } catch (e) {
-      fail(e);
+      fail(e, "load activities");
     }
   }
 
@@ -241,7 +265,7 @@
       await invoke("remove_apps", { id: selected, uuids: [a.uuid] });
       note(`${a.name} will be removed when the watch is disconnected`);
     } catch (e) {
-      fail(e);
+      fail(e, "remove app");
     }
     scanApps();
   }
@@ -251,7 +275,7 @@
       await invoke("change_apps", { id: selected, changes });
       note(`${what}: applied when the watch is disconnected`);
     } catch (e) {
-      fail(e);
+      fail(e, "change apps");
     }
     scanApps();
   }
@@ -270,7 +294,7 @@
       await invoke("cancel_app_changes", { id: selected });
       note("pending app changes cancelled");
     } catch (e) {
-      fail(e);
+      fail(e, "cancel changes");
     }
     scanApps();
   }
@@ -281,7 +305,7 @@
       await invoke("delete_files", { id: selected, ids: [f.id] });
       note("deleted " + f.path);
     } catch (e) {
-      fail(e);
+      fail(e, "remove prg");
     }
     scanApps();
   }
@@ -301,7 +325,7 @@
       keys = await invoke("import_keys", { dir });
       note(`keys imported from ${keys.source}`);
     } catch (e) {
-      fail(e);
+      fail(e, "import keys");
     }
   }
 
@@ -311,7 +335,7 @@
       keysEdit = false;
       note("keys saved");
     } catch (e) {
-      fail(e);
+      fail(e, "save keys");
     }
   }
 
@@ -325,7 +349,7 @@
     try {
       await run();
     } catch (e) {
-      fail(e);
+      fail(e, name);
     }
     busy = null;
   }
@@ -337,7 +361,7 @@
       upd = await invoke("check_updates", { id: selected });
       note(`${upd.offers.filter((o) => o.action === "Update").length} updates, ${upd.offers.length} items checked`);
     } catch (e) {
-      fail(e);
+      fail(e, "update check");
     }
     checking = false;
   }
@@ -359,9 +383,11 @@
     busy = { job: "install", stage: "start", part: "", done: 0, total: 1, message: "" };
     try {
       await invoke("install", { id: selected, keys: list.map((o) => o.key) });
+      for (const o of list) pending[`${selected}|${o.key}`] = "installed";
       await check();
+      if (mapsIn.length) loadMaps();
     } catch (e) {
-      fail(e);
+      fail(e, "install");
     }
     busy = null;
   }
@@ -372,7 +398,7 @@
     try {
       apps = await invoke("scan_apps", { id: selected });
     } catch (e) {
-      fail(e);
+      fail(e, "scan apps");
     }
     scanning = false;
   }
@@ -403,7 +429,7 @@
       settings = await invoke("get_settings");
       scanApps();
     } catch (e) {
-      fail(e);
+      fail(e, "install app");
     }
     busy = null;
   }
@@ -426,7 +452,7 @@
       const out = await invoke("backup", { id: selected, folder: settings.backup_folder, systemOnly });
       note("backup saved to " + out);
     } catch (e) {
-      fail(e);
+      fail(e, "backup");
     }
     busy = null;
   }
@@ -567,7 +593,7 @@
         <button role="tab" aria-selected={tab === t} class:on={tab === t} onclick={() => (tab = t)}>
           <Icon name={icon} size={14} /><span>{label}</span>
           {#if t === "updates" && updatesOnly.length}<b class="n">{updatesOnly.length}</b>{/if}
-          {#if t === "apps" && fitting.length}<b class="n grey">{fitting.length}</b>{/if}
+          {#if t === "apps" && appUpdates.length}<b class="n">{appUpdates.length}</b>{/if}
         </button>
       {/each}
     </nav>
@@ -583,7 +609,7 @@
               {:else}<div class="big ok">Up to date</div><div class="sub">{upd.offers.length} items checked</div>{/if}
             </button>
             <button class="tile" onclick={() => (tab = "apps")}>
-              <h3><Icon name="apps" />Apps {#if fitting.length}<b class="badge grey">{fitting.length}</b>{/if}</h3>
+              <h3><Icon name="apps" />Apps {#if appUpdates.length}<b class="badge">{appUpdates.length}</b>{/if}</h3>
               {#if !settings.app_folders.length}<div class="big muted">No folders</div><div class="sub">Add a folder with .prg or .iq files</div>
               {:else if apps}<div class="big">{fitting.length} for this watch</div><div class="sub">{apps.found.length} found in {settings.app_folders.length} folder(s)</div>
               {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
@@ -595,7 +621,8 @@
             </button>
             <button class="tile" onclick={() => (tab = "maps")}>
               <h3><Icon name="map" />Maps</h3>
-              {#if maps}<div class="big">{maps.length} map{maps.length === 1 ? "" : "s"}</div><div class="sub">{fmtSize(maps.reduce((a, m) => a + m.size, 0))} · {maps.find((m) => m.name)?.name ?? ""}</div>
+              {#if upd?.maps === "universal"}<div class="big">{garminMaps.length} Garmin map{garminMaps.length === 1 ? "" : "s"}</div><div class="sub">{[newMaps.length ? `${newMaps.length} more to add` : "", maps ? `${maps.filter((m) => !m.garmin).length} other file(s)` : ""].filter(Boolean).join(" · ")}</div>
+              {:else if maps}<div class="big">{maps.length} map{maps.length === 1 ? "" : "s"}</div><div class="sub">{fmtSize(maps.reduce((a, m) => a + m.size, 0))} · {maps.find((m) => m.name)?.name ?? ""}</div>
               {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
             </button>
             <button class="tile" onclick={() => (tab = "activities")}>
@@ -624,12 +651,8 @@
             {#if upd.maps !== "universal"}
               <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
             {/if}
-            <label class="small muted"><input type="checkbox" bind:checked={showMore} /> Show maps to add and what can be reinstalled</label>
+            <label class="small muted"><input type="checkbox" bind:checked={showMore} /> Show what can be reinstalled (maps are added and removed in Maps)</label>
             {#if showMore}
-              {#if newMaps.length}
-                <div class="sect"><h2>Maps to add&nbsp;·&nbsp;{newMaps.length}</h2></div>
-                <div class="list">{#each newMaps as o (o.key)}{@render offerRow(o, true)}{/each}</div>
-              {/if}
               {#if reinstalls.length}
                 <div class="sect"><h2>On the watch&nbsp;·&nbsp;{reinstalls.length}</h2></div>
                 <div class="list">{#each reinstalls as o (o.key)}{@render offerRow(o, true)}{/each}</div>
@@ -748,24 +771,42 @@
           {/if}
         {:else if tab === "maps"}
           <div class="sect">
-            <h2>{["Maps", maps ? String(maps.length) : "", maps ? fmtSize(maps.reduce((a, m) => a + m.size, 0)) : ""].filter(Boolean).join(" · ")}</h2>
-            <button class="btn" disabled={!!busy} onclick={addMap}>Add map…</button>
+            <h2>{["Garmin maps", upd ? `${garminMaps.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
+            <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
           </div>
-          {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Garmin's maps are kept up to date by Garmin's map updates; your own .img maps (e.g. from OpenStreetMap) can be added and removed here.</div>{/if}
+          {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch.</div>{/if}
+          {#if !upd}
+            <div class="emptybox">{checking ? "Asking Garmin's map service…" : "Check to see the Garmin maps for this watch."}</div>
+          {:else if upd.maps !== "universal"}
+            <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
+          {:else}
+            <div class="list">{#each garminMaps as o (o.key)}{@render mapRow(o)}{/each}</div>
+            {#if newMaps.length}
+              <div class="sect"><h2>Maps you can add&nbsp;·&nbsp;{newMaps.length}</h2></div>
+              <div class="list">{#each newMaps as o (o.key)}{@render mapRow(o)}{/each}</div>
+            {/if}
+          {/if}
+          <div class="sect">
+            <h2>{["Other map files", maps ? String(maps.filter((m) => !m.garmin).length) : ""].filter(Boolean).join(" · ")}</h2>
+            <button class="btn" disabled={!!busy} onclick={addMap}>Add map file…</button>
+          </div>
           {#if maps}
-            <div class="list">
-              {#each maps as m (m.id)}
-                <div class="row">
-                  <span class:accent={!m.garmin}><Icon name="map" size={18} /></span>
-                  <div class="grow">
-                    <div class="t">{m.name ?? m.file_name}</div>
-                    <div class="s mono">{[m.file_name, m.part_number, m.version, fmtSize(m.size)].filter(Boolean).join(" · ")}</div>
+            {#if maps.some((m) => !m.garmin)}
+              <div class="list">
+                {#each maps.filter((m) => !m.garmin) as m (m.id)}
+                  <div class="row">
+                    <span class="accent"><Icon name="map" size={18} /></span>
+                    <div class="grow">
+                      <div class="t">{m.name ?? m.file_name}</div>
+                      <div class="s mono">{[m.file_name, fmtSize(m.size)].join(" · ")}</div>
+                    </div>
+                    <button class="btn" disabled={!!busy} onclick={() => removeMap(m)}>Remove</button>
                   </div>
-                  {#if m.garmin}<span class="chip">{m.locked ? "Garmin, unlocked" : "Garmin"}</span>
-                  {:else}<button class="btn" disabled={!!busy} onclick={() => removeMap(m)}>Remove</button>{/if}
-                </div>
-              {/each}
-            </div>
+                {/each}
+              </div>
+            {:else}
+              <div class="emptybox">Your own .img maps (e.g. from OpenStreetMap) go here.</div>
+            {/if}
           {:else}
             <div class="emptybox">Reading the maps on the watch…</div>
           {/if}
@@ -826,11 +867,25 @@
 
 {#snippet offerRow(o, button)}
   <div class="row">
-    <span class:accent={o.action === "Update"}><Icon name={o.map ? "map" : "update"} size={18} /></span>
+    <span class:accent={o.action === "Update" && !pend(o)}><Icon name={o.map ? "map" : "update"} size={18} /></span>
     <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.part, fmtSize(o.size)].join(" · ")}</div>
       {#if o.notes.length}<div class="s">{o.notes.slice(0, 3).join(" ")}</div>{/if}</div>
-    <span class="chip" class:info={o.action === "Update"}>{o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
-    {#if button}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.action === "Available" ? "Install" : "Reinstall"}</button>{/if}
+    {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
+    {:else}<span class="chip" class:info={o.action === "Update"}>{o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
+      {#if button}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.action === "Available" ? "Install" : "Reinstall"}</button>{/if}{/if}
+  </div>
+{/snippet}
+
+{#snippet mapRow(o)}
+  <div class="row">
+    <span class:accent={o.action === "Update" && !pend(o)}><Icon name="map" size={18} /></span>
+    <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.installed ?? o.offered, fmtSize(o.size)].join(" · ")}</div></div>
+    {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
+    {:else if o.action === "Available"}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>Install</button>
+    {:else}
+      {#if o.action === "Update"}<button class="btn primary" disabled={!!busy} onclick={() => installOffers([o])}>Update to {o.offered}</button>{/if}
+      {#if o.removable}<button class="btn" disabled={!!busy} onclick={() => removeGarminMap(o)}>Remove</button>{:else}<span class="chip" title="Garmin does not allow removing this map">built in</span>{/if}
+    {/if}
   </div>
 {/snippet}
 

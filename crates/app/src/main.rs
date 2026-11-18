@@ -235,6 +235,21 @@ async fn check_updates(st: State<'_, AppState>, id: String) -> Result<UpdateList
     .map_err(err)?
 }
 
+/// Removes an installed Garmin map (its tiles and unlock file).
+#[tauri::command]
+async fn remove_map(app: AppHandle, st: State<'_, AppState>, id: String, key: String) -> Result<(), String> {
+    let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
+    tauri::async_runtime::spawn_blocking(move || {
+        let (dev, _, check) = check_for(&id, &lang, true)?;
+        for f in garminsync_core::install::remove_map(&dev, &check, &key).map_err(err)? {
+            emit(&app, "maps", "deleted", &f, 1, 1, "");
+        }
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+}
+
 /// Installs the offers named by `keys` (software parts and maps).
 #[tauri::command]
 async fn install(app: AppHandle, st: State<'_, AppState>, id: String, keys: Vec<String>) -> Result<(), String> {
@@ -919,6 +934,7 @@ fn main() {
             device_info,
             check_updates,
             install,
+            remove_map,
             backup,
             scan_apps,
             install_app,

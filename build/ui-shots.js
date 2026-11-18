@@ -24,10 +24,10 @@ const srv = http.createServer((q, r) => {
 const views = [
   ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
   ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
-  ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show maps to add"); await p.waitForSelector("text=TopoActive Japan"); }],
+  ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show what can be reinstalled"); await p.waitForSelector("text=TopoActive Central Europe"); }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
   ["music", async (p) => { await p.click("nav >> text=Music"); await p.waitForSelector("text=Running Mix"); }],
-  ["maps", async (p) => { await p.click("nav >> text=Maps"); await p.waitForSelector("text=OSM Wales"); }],
+  ["maps", async (p) => { await p.click("nav >> text=Maps"); await p.waitForSelector("text=OSM Wales"); await p.waitForSelector("text=TopoActive Japan"); }],
   ["activities", async (p) => { await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking"); }],
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],

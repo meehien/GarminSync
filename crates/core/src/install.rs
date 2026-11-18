@@ -136,3 +136,21 @@ fn install_map(dev: &Device, svc: &Service, check: &Check, m: &UniversalMap, sal
     progress(Progress::Installed { part });
     Ok(())
 }
+
+/// Removes an installed map the way Express does it: its files as the
+/// service lists them (map tiles and unlock), only for maps it marks as
+/// removable. Returns the files deleted.
+pub fn remove_map(dev: &Device, check: &Check, key: &str) -> Result<Vec<String>> {
+    let Some(m) = check.installed_map(key) else { bail!("{key}: not on the watch") };
+    if !m.can_uninstall {
+        bail!("{}: Garmin does not allow removing this map", m.display_name);
+    }
+    let mut gone = Vec::new();
+    for f in &m.files_to_remove {
+        if let Some(o) = dev.find(&f.file_name)? {
+            dev.delete(&o.id)?;
+            gone.push(f.file_name.clone());
+        }
+    }
+    Ok(gone)
+}

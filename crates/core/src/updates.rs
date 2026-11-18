@@ -119,6 +119,8 @@ pub struct UniversalMap {
     #[serde(deserialize_with = "nd")]
     pub install_options: Vec<InstallOption>,
     pub is_reinstall: bool,
+    /// False for maps the watch needs (base map, golf courses).
+    pub can_uninstall: bool,
     pub download_hosts: Hosts,
     /// 0 not installed, 1 installed, 2 partly installed, 3 newer on the watch.
     pub installation_state: u8,
@@ -411,6 +413,8 @@ pub struct Offer {
     pub size: u64,
     pub target: String,
     pub notes: Vec<String>,
+    /// A map on the watch which may be removed.
+    pub removable: bool,
 }
 
 /// What the services offer a watch.
@@ -470,6 +474,7 @@ impl Check {
                     size,
                     target: if d.is_empty() { f } else { format!("{d}/{f}") },
                     notes: u.release_notes.iter().flat_map(|n| n.change_log.clone()).collect(),
+                    removable: false,
                 }
             })
             .collect();
@@ -484,6 +489,7 @@ impl Check {
             size: m.size(),
             target: m.files().map(|f| f.iter().map(|(c, _)| c.file_name.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
             notes: vec![],
+            removable: action != Action::Available && m.can_uninstall,
         };
         for m in &self.maps {
             match (m.installation_state, m.is_reinstall) {
@@ -498,6 +504,12 @@ impl Check {
             }
         }
         out
+    }
+
+    /// The installed map behind an offer key, with the files to delete to
+    /// remove it.
+    pub fn installed_map(&self, key: &str) -> Option<&UniversalMap> {
+        self.map_reinstalls.iter().chain(self.maps.iter().filter(|m| m.installation_state != 0)).find(|m| m.key() == key)
     }
 
     /// The map behind an offer key: the update or new map, else the reinstall.
