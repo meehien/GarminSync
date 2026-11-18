@@ -12,6 +12,7 @@ One row per feature, with the issue and branch it came from.
 | Device list from Windows notifications, hint for watches in Garmin USB mode | done; crash on every device change fixed, tested with replugs (`GarminSync-cli watch`) | #1, #2 | feat/1-updates-backup-app, fix/2-device-change-crash |
 | New layout: narrow frameless window (VS Code Dark Modern), watches on top, Overview tiles and tabs, status bar with output panel | done, screenshots at 520x820; desktop check pending | #3 | feat/3-layout |
 | Connect IQ apps from folders (.prg, .iq), fit for the watch, install into GARMIN/Apps | done, matching tested on a fenix 9 Pro; install pending | #4 | feat/3-layout |
+| One watch session at a time (named mutex), no ERROR_BUSY when the app reads the watch for several things at once | done, 9 of 9 parallel reads on a fenix 9 Pro | #5 | fix/5-device-busy |
 | Music | planned | | |
 | Activity sync with Garmin Connect | planned | | |
 | Map updates | planned | | |

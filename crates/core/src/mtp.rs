@@ -34,10 +34,41 @@ pub struct Object {
     pub size: Option<u64>,
 }
 
+/// Held for as long as a Device is open. MTP runs one transaction at a time,
+/// so a second session that reads the watch while another one does gets
+/// ERROR_BUSY (0x800700AA). A named mutex makes every open wait for the one
+/// before it, in this process and in any other GarminSync process (app and
+/// CLI). The wait ends when the owner releases it, or when Windows gives it
+/// on because the owner died (WAIT_ABANDONED).
+struct DeviceLock(windows::Win32::Foundation::HANDLE);
+
+impl DeviceLock {
+    fn take() -> Result<DeviceLock> {
+        use windows::Win32::System::Threading::{CreateMutexW, INFINITE, WaitForSingleObject};
+        unsafe {
+            let h = CreateMutexW(None, false, &HSTRING::from("Local\\GarminSync-device")).context("device mutex")?;
+            let _ = WaitForSingleObject(h, INFINITE);
+            Ok(DeviceLock(h))
+        }
+    }
+}
+
+impl Drop for DeviceLock {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::ReleaseMutex;
+        unsafe {
+            let _ = ReleaseMutex(self.0);
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
+
 pub struct Device {
     content: IPortableDeviceContent,
     props: IPortableDeviceProperties,
     resources: IPortableDeviceResources,
+    _lock: DeviceLock,
 }
 
 fn init_com() {
@@ -94,6 +125,7 @@ impl Device {
     /// Opens a device for reading, or for reading and writing.
     pub fn open(id: &str, write: bool) -> Result<Device> {
         init_com();
+        let lock = DeviceLock::take()?;
         unsafe {
             let client: IPortableDeviceValues =
                 CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER)?;
@@ -110,7 +142,7 @@ impl Device {
             let content = dev.Content()?;
             let props = content.Properties()?;
             let resources = content.Transfer()?;
-            Ok(Device { content, props, resources })
+            Ok(Device { content, props, resources, _lock: lock })
         }
     }
 
