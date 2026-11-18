@@ -107,6 +107,27 @@
     log = [...log.slice(-199), `${t} ${text}`];
   }
 
+  // Reads that failed because the watch was still updating its files after
+  // connecting (WPD gives only E_FAIL then). They run again when the user
+  // asks or opens their tab, not on a timer.
+  let busyReads = $state([]);
+  const loaders = { "load music": () => loadMusic(), "load maps": () => loadMaps(), "load activities": () => loadActivities(), "scan apps": () => scanApps(), "update check": () => check() };
+  const tabReads = { music: ["load music"], maps: ["load maps", "update check"], activities: ["load activities"], apps: ["scan apps"], updates: ["update check"] };
+
+  /// A failed read: a busy watch is noted for a later read, anything else is
+  /// an error.
+  function failRead(e, what) {
+    if (String(e).includes("0x80004005")) {
+      if (!busyReads.includes(what)) busyReads = [...busyReads, what];
+      note(`${what}: the watch did not answer (it updates its files after connecting)`);
+    } else fail(e, what);
+  }
+
+  function readAgain(list = busyReads) {
+    busyReads = busyReads.filter((w) => !list.includes(w));
+    for (const w of list) loaders[w]?.();
+  }
+
   /// Shows an error with the action it came from, e.g. "maps: ...".
   function fail(e, what) {
     error = what ? `${what}: ${e}` : String(e);
@@ -131,6 +152,7 @@
 
   async function select(id) {
     selected = id;
+    busyReads = [];
     info = null;
     upd = null;
     apps = null;
@@ -162,7 +184,7 @@
     try {
       music = await invoke("music_list", { id: selected });
     } catch (e) {
-      fail(e, "load music");
+      failRead(e, "load music");
     }
   }
 
@@ -192,7 +214,7 @@
     try {
       [maps, mapsFree] = await invoke("maps_list", { id: selected });
     } catch (e) {
-      fail(e, "load maps");
+      failRead(e, "load maps");
     }
   }
 
@@ -238,6 +260,7 @@
     if (!(await ask(`Remove ${o.name} (${fmtSize(o.size)}) from the watch? It can be installed again from this tab.`, { title: "GarminSync", kind: "warning" }))) return;
     error = "";
     outputOpen = true;
+    busy = { job: "maps", stage: "start", part: o.name, done: 0, total: 0, message: "" };
     try {
       await invoke("remove_map", { id: selected, key: o.key });
       pending[`${selected}|${o.key}`] = "removed";
@@ -245,6 +268,7 @@
     } catch (e) {
       fail(e, "remove map");
     }
+    busy = null;
     loadMaps();
   }
 
@@ -263,7 +287,7 @@
     try {
       activities = await invoke("activities_list", { id: selected });
     } catch (e) {
-      fail(e, "load activities");
+      failRead(e, "load activities");
     }
   }
 
@@ -416,7 +440,7 @@
       upd = await invoke("check_updates", { id: selected });
       note(`${upd.offers.filter((o) => o.action === "Update").length} updates, ${upd.offers.length} items checked`);
     } catch (e) {
-      fail(e, "update check");
+      failRead(e, "update check");
     }
     checking = false;
   }
@@ -472,7 +496,7 @@
     try {
       apps = await invoke("scan_apps", { id: selected });
     } catch (e) {
-      fail(e, "scan apps");
+      failRead(e, "scan apps");
     }
     scanning = false;
   }
@@ -559,7 +583,10 @@
         const p = e.payload;
         // The sign-in window's pages go to the output only (host and path).
         if (p.job === "sign-in") return note("sign-in page: " + p.part);
-        busy = p;
+        if (p.stage === "deleted") return note("deleted " + p.part);
+        // Only a running action shows progress: an event that arrives after its
+        // command has returned must not leave the app busy.
+        if (busy) busy = p;
         if (p.stage === "installed") note("installed " + p.part);
         if (p.stage === "error") note(p.message);
         if (p.stage === "done" && p.message) note(p.message);
@@ -685,7 +712,7 @@
   {:else}
     <nav class="tabs" role="tablist">
       {#each tabs as [t, label, icon]}
-        <button role="tab" aria-selected={tab === t} class:on={tab === t} onclick={() => (tab = t)}>
+        <button role="tab" aria-selected={tab === t} class:on={tab === t} onclick={() => { tab = t; const again = (tabReads[t] ?? []).filter((w) => busyReads.includes(w)); if (again.length) readAgain(again); }}>
           <Icon name={icon} size={14} /><span>{label}</span>
           {#if t === "updates" && updatesOnly.length}<b class="n">{updatesOnly.length}</b>{/if}
           {#if t === "apps" && appUpdates.length}<b class="n">{appUpdates.length}</b>{/if}

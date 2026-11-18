@@ -209,6 +209,10 @@ pub struct AppDetails {
     pub id: String,
 }
 
+pub fn looks_like_guid(s: &str) -> bool {
+    s.len() == 36 && s.chars().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == '-' } else { c.is_ascii_hexdigit() })
+}
+
 /// The 16 bytes of an app UUID (32 hex digits, as in OUT.BIN) as the GUID
 /// string the store uses: the bytes in order, 8-4-4-4-12.
 pub fn app_guid(hex32: &str) -> String {
@@ -278,12 +282,19 @@ impl Connect {
         let token = query_param(&format!("?{body}"), "oauth_token").context("no token in the sign-in reply")?;
         let secret = query_param(&format!("?{body}"), "oauth_token_secret").context("no token secret in the sign-in reply")?;
         let mut auth = Auth { token, secret, user: String::new(), at: now() };
-        let p: Value = Self::json(Connect::new(keys, &auth, locale).get(&format!("{CONNECT}/userprofile-service/userprofile/userProfileBase"))?, "profile")?;
-        auth.user = ["displayName", "userName", "fullName"]
-            .iter()
-            .find_map(|k| p[*k].as_str().filter(|s| !s.is_empty()).map(String::from))
-            .unwrap_or_else(|| "Garmin account".into());
+        auth.user = Connect::new(keys, &auth, locale).account_name()?;
         Ok(auth)
+    }
+
+    /// The name to show for the account. Connect's displayName can be a
+    /// GUID, so the full name and the user name come first.
+    pub fn account_name(&self) -> Result<String> {
+        let p: Value = Self::json(self.get(&format!("{CONNECT}/userprofile-service/userprofile/userProfileBase"))?, "profile")?;
+        Ok(["fullName", "userName", "displayName"]
+            .iter()
+            .filter_map(|k| p[*k].as_str().filter(|s| !s.is_empty() && !looks_like_guid(s)).map(String::from))
+            .next()
+            .unwrap_or_else(|| "Garmin account".into()))
     }
 
     /// Whether the watch is registered to this account in Connect.
@@ -493,6 +504,8 @@ mod tests {
     fn formats_app_guids() {
         assert_eq!(app_guid("4FE33CE0112233445566778899AABBCC"), "4fe33ce0-1122-3344-5566-778899aabbcc");
         assert!(is_builtin("C0FFEE15600D200A0000000000000000"));
+        assert!(looks_like_guid("01234567-89ab-cdef-0123-456789abcdef"));
+        assert!(!looks_like_guid("Mihai"));
         assert_eq!(decode("a%2Fb+c"), "a/b c");
     }
 }

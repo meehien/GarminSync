@@ -335,9 +335,23 @@ struct Account {
     at: u64,
 }
 
+/// The signed-in account. A name saved as a GUID (Connect's displayName,
+/// kept by the first build of the sign-in) is looked up again once.
 #[tauri::command]
-fn account() -> Option<Account> {
-    connect::load_auth().map(|a| Account { user: a.user, at: a.at })
+async fn account(st: State<'_, AppState>) -> Result<Option<Account>, String> {
+    let lang = lang_of(&st);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(mut a) = connect::load_auth() else { return Ok(None) };
+        if connect::looks_like_guid(&a.user) {
+            if let Ok(name) = connect::Connect::new(&garminsync_core::keys::load(), &a, &lang).account_name() {
+                a.user = name;
+                connect::save_auth(&a).map_err(err)?;
+            }
+        }
+        Ok(Some(Account { user: a.user, at: a.at }))
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

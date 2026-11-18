@@ -31,6 +31,7 @@ One row per feature, with the issue and branch it came from.
 | After an install or map removal the item shows "applied at disconnect" (the watch updates GarminDevice.xml only then); Apps badges count app updates only; errors name the action and the WPD step | done | #20 | fix/20-install-state |
 | Maps tab: Garmin maps with update and remove (removable ones only, as Express), maps to add, own .img files | done in the UI mock; remove and install not run on the watch yet | #21 | fix/20-install-state |
 | GarminDevice.xml read once per connection (the watch rewrites it after connect, a read during that fails); parts the XML leaves out count as current when the file on the watch has Garmin's size and MD5 | done; check with the short XML gives 0 updates on a fenix 9 Pro | #22 | fix/22-device-xml |
-| Garmin sign-in in its own window (SSO ticket -> Connect OAuth1 token, DPAPI in GarminSyncData); Connect IQ store app updates through the device message queue; registration asked each time | built; not run against Garmin yet (needs a live sign-in) | #23 | feat/23-sign-in |
+| Garmin sign-in in its own window (SSO ticket -> Connect OAuth1 token, DPAPI in GarminSyncData); Connect IQ store app updates through the device message queue; registration asked each time | sign-in works (ticket from sso.garmin.com/sso/embed); app update not run yet | #23 | feat/23-sign-in |
 | Map details: type, region, version, size, files, data source, coverage picture (cached) | done in the UI mock | #24 | feat/23-sign-in |
+| Busy state cleared after a map removal; reads that fail while the watch is busy after connecting run again when their tab is opened; account name instead of the Connect GUID | done | #25 | fix/25-busy-state |
 | fenix 6 Pro | not tested yet | | |
