@@ -427,6 +427,27 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
     .map_err(err)?
 }
 
+#[tauri::command]
+fn get_keys() -> garminsync_core::keys::GarminKeys {
+    garminsync_core::keys::load()
+}
+
+#[tauri::command]
+fn set_keys(keys: garminsync_core::keys::GarminKeys) -> Result<(), String> {
+    garminsync_core::keys::save(&keys).map_err(err)
+}
+
+/// Imports the keys from an installed Garmin Express (the default folder, or
+/// `dir`), saves and returns them.
+#[tauri::command]
+fn import_keys(dir: Option<String>) -> Result<garminsync_core::keys::GarminKeys, String> {
+    use garminsync_core::keys;
+    let dir = PathBuf::from(dir.unwrap_or_else(|| keys::EXPRESS_DIR.to_string()));
+    let k = keys::import_from_express(&dir, &keys::load()).map_err(err)?;
+    keys::save(&k).map_err(err)?;
+    Ok(k)
+}
+
 /// Asks the watch to remove installed apps: writes GARMIN/Apps/IN.BIN, the
 /// list of apps to keep, which the watch applies when it is disconnected.
 #[tauri::command]
@@ -923,6 +944,9 @@ fn main() {
             install_app,
             delete_files,
             remove_apps,
+            get_keys,
+            set_keys,
+            import_keys,
             change_apps,
             cancel_app_changes,
             music_list,

@@ -3,9 +3,11 @@
 pub mod cache;
 pub mod ciq;
 pub mod device_xml;
+pub mod dotnet;
 pub mod filter;
 pub mod fit;
 pub mod installed;
+pub mod keys;
 pub mod maps;
 pub mod paths;
 pub mod updates;

@@ -109,6 +109,14 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Import the keys of Garmin's services from an installed Garmin Express
+    /// into GarminSyncData/garmin-keys.json.
+    ImportKeys {
+        /// Express's folder (default: its usual place under Program Files).
+        dir: Option<PathBuf>,
+    },
+    /// Show the keys GarminSync uses (secrets shortened).
+    Keys,
     /// Delete one file on the watch (not a folder).
     Rm {
         path: String,
@@ -139,9 +147,27 @@ enum Cmd {
     },
 }
 
+fn short(s: &str) -> String {
+    if s.len() <= 6 { "*".repeat(s.len()) } else { format!("{}…{} ({} chars)", &s[..3], &s[s.len() - 2..], s.len()) }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.cmd {
+        Cmd::ImportKeys { dir } => {
+            use garminsync_core::keys;
+            let dir = dir.unwrap_or_else(|| PathBuf::from(keys::EXPRESS_DIR));
+            let k = keys::import_from_express(&dir, &keys::load())?;
+            keys::save(&k)?;
+            println!("keys imported from {} ({})", dir.display(), k.source);
+            Ok(())
+        }
+        Cmd::Keys => {
+            let k = garminsync_core::keys::load();
+            println!("client_id {}\nsso_app_id {}\ndi_client_id {}\nupload_client_id {}", k.client_id, k.sso_app_id, k.di_client_id, k.upload_client_id);
+            println!("consumer_key {}\nconsumer_secret {}\ndownload_salt {}\nsource {}", short(&k.consumer_key), short(&k.consumer_secret), short(&k.download_salt), k.source);
+            Ok(())
+        }
         Cmd::Check { xml: Some(xml), reply, all, .. } => {
             let dev = DeviceXml::parse(&std::fs::read_to_string(xml)?)?;
             let r = match reply {
@@ -440,6 +466,7 @@ fn run(cmd: Cmd) -> Result<()> {
             dev.delete(&folder.id)?;
             println!("cleanup: {}", if dev.find(dir)?.is_none() { "ok" } else { "FOLDER STILL THERE" });
         }
+        Cmd::ImportKeys { .. } | Cmd::Keys => unreachable!("handled in main"),
     }
     Ok(())
 }

@@ -33,6 +33,9 @@
   let showHidden = $state(false);
   let showActivities = $state(false);
   let showSettings = $state(false);
+  let keys = $state(null);
+  let keysEdit = $state(false);
+  let keysShow = $state(false);
 
   const tabs = [
     ["overview", "Overview", "overview"],
@@ -284,6 +287,37 @@
     scanApps();
   }
 
+  async function loadKeys() {
+    keys = await invoke("get_keys");
+  }
+
+  async function importKeys(pick) {
+    error = "";
+    let dir = null;
+    if (pick) {
+      dir = await open({ directory: true, title: "Garmin Express folder" });
+      if (!dir) return;
+    }
+    try {
+      keys = await invoke("import_keys", { dir });
+      note(`keys imported from ${keys.source}`);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function saveKeys() {
+    try {
+      await invoke("set_keys", { keys });
+      keysEdit = false;
+      note("keys saved");
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  const mask = (v) => (!v ? "not set" : keysShow ? v : v.length <= 6 ? "•".repeat(v.length) : `${v.slice(0, 3)}…${v.slice(-2)}`);
+
   /// Runs a long job with the output panel open and the busy state set.
   async function job(name, run) {
     error = "";
@@ -395,6 +429,7 @@
         fail("settings cannot be saved: " + e);
       }
       settings = await invoke("get_settings");
+      loadKeys();
       maximized = await win.isMaximized();
       await refresh();
     })();
@@ -491,6 +526,31 @@
           <div class="row2"><div><div class="t">Settings and downloads</div><div class="s mono">{dataDir}</div></div></div>
         </div>
         <p class="muted small">GarminSync is portable: everything it keeps is in that folder next to the program. Copy the folder to move it.</p>
+        <div class="sect">
+          <h2>Garmin service keys</h2>
+          <div class="actions">
+            <button class="btn" onclick={() => (keysShow = !keysShow)}>{keysShow ? "Hide" : "Show"}</button>
+            <button class="btn" onclick={() => (keysEdit = !keysEdit)}>{keysEdit ? "Cancel" : "Edit"}</button>
+          </div>
+        </div>
+        {#if keys}
+          <div class="list">
+            {#each [["consumer_key", "OAuth1 consumer key"], ["consumer_secret", "OAuth1 consumer secret"], ["download_salt", "Download token salt"], ["client_id", "Client id"], ["sso_app_id", "SSO app id"], ["di_client_id", "DI client id"], ["upload_client_id", "Upload client id"]] as [k, label]}
+              <div class="row2">
+                <div class="grow"><div class="t">{label}</div>
+                  {#if keysEdit}<input class="keyinput mono" bind:value={keys[k]} spellcheck="false" />
+                  {:else}<div class="s mono">{k.startsWith("consumer") || k === "download_salt" ? mask(keys[k]) : keys[k]}</div>{/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+          <div class="actions">
+            {#if keysEdit}<button class="btn primary" onclick={saveKeys}>Save</button>{/if}
+            <button class="btn" onclick={() => importKeys(false)}>Import from Garmin Express</button>
+            <button class="btn" onclick={() => importKeys(true)}>Import from folder…</button>
+          </div>
+          <p class="muted small">{keys.source ? `From ${keys.source}. ` : "Not imported yet. "}These are the values Garmin's services expect from the Express client, the same for every installation. They are needed for signing in and for map downloads, and they stay in garmin-keys.json in the folder above.</p>
+        {/if}
       </div>
     </main>
   {:else if !selected}
@@ -831,6 +891,7 @@
   .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
   .pick { cursor: pointer; }
+  .keyinput { width: 100%; margin-top: 4px; background: var(--bg); color: var(--text); border: 1px solid var(--line-2); border-radius: 4px; padding: 3px 6px; }
   .fold { align-self: flex-start; border: 0; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px 0; }
   .fold:hover { color: var(--text); }
   .pendingbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #6b5b00; border-radius: 6px; color: var(--warn); font-size: 12px; }

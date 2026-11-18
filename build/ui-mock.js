@@ -48,6 +48,7 @@ window.__TAURI_INTERNALS__ = {
       case "device_info": return { description: "fenix 9 Pro - inReach, Solar, 47mm", part_number: "006-B4955-00", software: "6.74", capacity: 62318149632, free: 27119222784, parts: 168 };
       case "check_updates": return rows;
       case "get_settings": return { backup_folder: "D:\\Backups\\Garmin", activity_folder: "D:\\Sport\\Activities", app_folders: ["D:\\Tools\\Podman\\data\\home\\claude\\work\\outputs\\tools\\garmin-watchface\\bin", "C:\\dev\\apps"] };
+      case "get_keys": return { client_id: "EXPRESS", sso_app_id: "GARMIN_EXPRESS", di_client_id: "EXPRESS_PC", upload_client_id: "express-windows", consumer_key: "00000000-0000-0000-0000-000000000000", consumer_secret: "mock-secret-value-for-screenshots", download_salt: "mocksalt", source: "Garmin Express 7.29.1.0" };
       case "data_dir": return "D:\\Tools\\GarminSync\\GarminSyncData";
       case "set_settings": return null;
       case "plugin:event|listen": return 1;
