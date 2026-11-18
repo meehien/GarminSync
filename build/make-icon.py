@@ -1,21 +1,25 @@
 """Draws the app icon into crates/app/icons (icon.png and a multi-size
 icon.ico) and the same mark as ui/public/logo.svg. The mark is a blue
 triangle pointing up (in the spirit of Garmin's delta, not a copy of it) on
-a dark rounded square, with a white sync ring from 48 px up.
+a dark rounded square, with a white sync ring from 48 px up. For depth the
+triangle is shaded as a pyramid (a lighter left face and a darker right
+face), casts a soft shadow, and the square has a vertical gradient.
 Run from the repository root: python3 build/make-icon.py"""
 import math
 import struct
 import zlib
 
-BLUE = (0, 124, 195)
-DARK = (31, 31, 31)
+LIGHT_FACE = (38, 156, 222)
+DARK_FACE = (0, 98, 160)
+TILE_TOP = (52, 52, 56)
+TILE_BOTTOM = (20, 20, 22)
 WHITE = (255, 255, 255)
 SS = 4  # supersampling per axis, for smooth edges
 
 
 def inside_triangle(x, y, n):
     # Upward triangle, a little below the centre so that it looks balanced.
-    top = (n * 0.5, n * 0.17)
+    top = (n * 0.5, n * 0.15)
     left = (n * 0.15, n * 0.80)
     right = (n * 0.85, n * 0.80)
 
@@ -42,14 +46,29 @@ def in_ring(x, y, n):
     return not (300 <= a <= 345 or 120 <= a <= 165)
 
 
+def mix(a, b, t):
+    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
 def pixel(x, y, n):
     if not in_rounded_square(x, y, n):
         return None
     if inside_triangle(x, y, n):
         if n >= 48 and in_ring(x, y, n):
             return WHITE
-        return BLUE
-    return DARK
+        if n >= 48 and in_ring(x - n * 0.012, y - n * 0.018, n):
+            return mix(DARK_FACE, (0, 0, 0), 0.35)  # the ring's shadow
+        # Two faces of a pyramid meeting on the line from the apex down the
+        # middle; each face gets a little lighter towards the top.
+        face = LIGHT_FACE if x < n * 0.5 else DARK_FACE
+        return mix(face, (255, 255, 255), max(0.0, 0.18 - y / n * 0.22))
+    tile = mix(TILE_TOP, TILE_BOTTOM, y / n)
+    if n >= 24:
+        # Soft shadow below the triangle: darker the closer to it.
+        for k, d in enumerate((0.025, 0.045, 0.065)):
+            if inside_triangle(x, y - n * d, n):
+                return mix(tile, (0, 0, 0), 0.55 - 0.15 * k)
+    return tile
 
 
 def png(n):
@@ -92,7 +111,7 @@ open("crates/app/icons/icon.png", "wb").write(images[-1])
 
 # The same mark for the title bar, as a vector.
 svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<path d="M8 2.7 13.6 12.8H2.4z" fill="#007cc3"/>
+<path d="M8 2.4 8 12.8H2.4z" fill="#269cde"/><path d="M8 2.4 13.6 12.8H8z" fill="#0062a0"/>
 </svg>
 """
 open("ui/public/logo.svg", "w").write(svg)
