@@ -11,14 +11,14 @@ One row per feature, with the issue and branch it came from.
 | Portable app (GarminSyncData next to the exe, WebView2 profile included) | done, checked on Windows 11 | #1 | feat/1-updates-backup-app |
 | Device list from Windows notifications, hint for watches in Garmin USB mode | done; crash on every device change fixed, tested with replugs (`GarminSync-cli watch`) | #1, #2 | feat/1-updates-backup-app, fix/2-device-change-crash |
 | New layout: narrow frameless window (VS Code Dark Modern), watches on top, Overview tiles and tabs, status bar with output panel | done, screenshots at 520x820; desktop check pending | #3 | feat/3-layout |
-| Connect IQ apps from folders (.prg, .iq), fit for the watch, install into GARMIN/Apps | done, matching tested on a fenix 9 Pro; install pending | #4 | feat/3-layout |
+| Connect IQ apps from folders (.prg, .iq), fit for the watch, install into GARMIN/Apps | done; installed ClassicAnalog.prg on a fenix 9 Pro | #4 | feat/3-layout |
 | One watch session at a time (named mutex), no ERROR_BUSY when the app reads the watch for several things at once | done, 9 of 9 parallel reads on a fenix 9 Pro | #5 | fix/5-device-busy |
 | Window opens on the monitor with the cursor, at its last place on its monitor (kept in settings.json) | done; desktop check pending | #6 | feat/6-window-place |
 | Apps installed on the watch (from GARMIN/Apps/OUT.BIN) | done, tested with a fenix 9 Pro's OUT.BIN | #7 | feat/7-device-content |
 | Remove installed Connect IQ apps (keep list in GARMIN/Apps/IN.BIN) | done; same 227 entries as Express's IN.BIN for one removal, watch removed the app | #10 | feat/10-remove-apps |
 | The watch's whole app list as in Express; built-ins taken out of the menus or put back; cancel pending changes | done; same IN.BIN entries as Express for Nutrition; desktop check pending | #11 | feat/11-full-app-list |
 | Apps found in all sub-folders of an app folder (stops after 50000 entries or 12 levels), already installed apps shown as Installed | done, unit tests; desktop check pending | #14 | feat/13-app-order |
-| Restore the order of apps and glances from an older OUT.BIN (CLI restore-order) | done; request checked on a fenix 9 Pro, the watch applying it is pending | #13 | feat/13-app-order |
+| Restore the order of apps and glances from an older OUT.BIN (CLI restore-order) | done; the fenix 9 Pro took the restored glance order | #13 | feat/13-app-order |
 | Music: list, add files and folders, remove | done; copying needs a desktop check | #7 | feat/7-device-content |
 | Maps: list with names from the .img header, add and remove the user's own maps | done; Garmin map updates planned | #7 | feat/7-device-content |
 | Activities: list with FIT summaries, save to a folder (also on connect), send courses and workouts | done; Garmin Connect upload planned | #7 | feat/7-device-content |
