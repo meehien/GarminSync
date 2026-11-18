@@ -72,6 +72,14 @@
   let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
   let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
   let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
+  // An app found in a folder is installed if the watch lists its UUID, and
+  // waiting if a .prg with its name sits in GARMIN/Apps.
+  const installedState = (f) =>
+    f.uuid && apps?.entries.some((e) => e.ciq && e.uuid === f.uuid && !apps.pending_removal.includes(e.uuid))
+      ? "installed"
+      : apps?.prg_files.some((p) => p.name.toLowerCase() === (f.name + ".prg").toLowerCase())
+        ? "waiting"
+        : null;
   let pendingCount = $derived(apps ? apps.pending_removal.length + apps.pending_menu.length : 0);
 
   function note(text) {
@@ -555,6 +563,7 @@
           {/each}
           {#if settings.app_folders.length}
             <div class="sect"><h2>Found in folders</h2>{#if scanning}<span class="muted small">looking…</span>{/if}</div>
+            {#if apps?.stopped}<div class="emptybox warnbox">Search {apps.stopped}.</div>{/if}
             {#if apps && shownApps.length}
               <div class="list">
                 {#each shownApps as f (f.path)}
@@ -570,7 +579,11 @@
                         {:else}<span class="chip">{f.built_for}</span>{/if}
                       </div>
                     </div>
-                    {#if f.kind === "iq" && f.fit !== "exact"}
+                    {#if installedState(f) === "installed"}
+                      <button class="btn" disabled>Installed</button>
+                    {:else if installedState(f) === "waiting"}
+                      <button class="btn" disabled title="In GARMIN/Apps: the watch installs it when it is disconnected">Waiting for disconnect</button>
+                    {:else if f.kind === "iq" && f.fit !== "exact"}
                       <button class="btn" disabled>No build</button>
                     {:else}
                       <button class="btn" class:primary={f.fit === "exact" || f.fit === "probable"} disabled={!!busy} onclick={() => installApp(f)}>{f.fit === "other" || f.fit === "unknown" ? "Install anyway" : "Install"}</button>
@@ -797,6 +810,7 @@
   .iconbtn:hover { background: var(--hover); color: var(--text); }
   .emptybox { padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
   .emptybox.ok { color: var(--ok); border-color: #2f6b45; }
+  .emptybox.warnbox { color: var(--warn); border-color: #6b5b00; }
   .errorbox { padding: 10px 12px; border: 1px solid var(--bad); border-radius: 6px; }
   .errorbox strong { color: var(--bad); }
   .small { font-size: 12px; }

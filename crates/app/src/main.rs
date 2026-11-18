@@ -329,6 +329,8 @@ fn set_app_folders(app: AppHandle, st: State<AppState>, folders: Vec<String>) ->
 #[derive(Serialize)]
 struct AppScan {
     found: Vec<ciq::Found>,
+    /// Why the folder scan stopped early (too many files or too deep).
+    stopped: Option<String>,
     /// Connect IQ apps installed on the watch, from GARMIN/Apps/OUT.BIN.
     installed: Vec<garminsync_core::installed::InstalledApp>,
     /// .prg files still in GARMIN/Apps (copied, not installed yet, or kept
@@ -356,7 +358,7 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
         let x = read_xml(&dev)?;
-        let found = ciq::scan(&folders, &ciq::Watch { part_number: &x.part_number, description: &x.description });
+        let ciq::Scan { found, stopped } = ciq::scan(&folders, &ciq::Watch { part_number: &x.part_number, description: &x.description });
         let mut prg_files = Vec::new();
         if let Some(a) = dev.find("GARMIN/Apps").map_err(err)? {
             for o in dev.children(&a.id).map_err(err)? {
@@ -372,7 +374,7 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
             _ => (Vec::new(), Vec::new()),
         };
         let entries = out_bin.as_deref().map(|b| garminsync_core::installed::entries(b).unwrap_or_default()).unwrap_or_default();
-        Ok(AppScan { found, installed, prg_files, pending_removal, entries, pending_menu })
+        Ok(AppScan { found, stopped, installed, prg_files, pending_removal, entries, pending_menu })
     })
     .await
     .map_err(err)?
@@ -386,6 +388,7 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
         let x = read_xml(&dev)?;
         let watch = ciq::Watch { part_number: &x.part_number, description: &x.description };
         let f = ciq::scan(&folders, &watch)
+            .found
             .into_iter()
             .find(|f| f.path == PathBuf::from(&path))
             .ok_or_else(|| format!("{path} is no longer in the app folders"))?;

@@ -40,6 +40,42 @@ pub struct Found {
     pub built_for: String,
     pub size: u64,
     pub modified: Option<u64>,
+    /// The app's UUID (hex), from the .prg's entry section or the .iq
+    /// manifest; the watch lists installed apps by it.
+    pub uuid: Option<String>,
+}
+
+/// What a folder scan found, and whether it stopped at a limit.
+#[derive(Debug, Clone, Serialize)]
+pub struct Scan {
+    pub found: Vec<Found>,
+    /// Why the scan stopped early, if it did.
+    pub stopped: Option<String>,
+}
+
+/// Limits of a scan, so that a folder like C:\ ends in a known number of
+/// steps instead of walking the whole disk.
+pub const MAX_ENTRIES: usize = 50_000;
+pub const MAX_DEPTH: usize = 12;
+/// Folders that never hold Connect IQ builds and can be very large.
+const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "$recycle.bin", "system volume information", ".gradle", ".cache"];
+
+/// The app UUID in a .prg: the entry section (magic 0x6060c0de) starts with
+/// a 16-bit count and then the first entry's 16-byte UUID.
+pub fn prg_uuid(data: &[u8]) -> Option<String> {
+    let mut i = 0;
+    while i + 8 <= data.len() {
+        let magic = u32::from_be_bytes(data[i..i + 4].try_into().ok()?);
+        let len = u32::from_be_bytes(data[i + 4..i + 8].try_into().ok()?) as usize;
+        if magic == 0 {
+            return None;
+        }
+        if magic == 0x6060_c0de && len >= 18 && i + 8 + 18 <= data.len() {
+            return Some(hex::encode(&data[i + 10..i + 26]));
+        }
+        i = i.checked_add(8 + len)?;
+    }
+    None
 }
 
 /// The watch as the matching needs it.
@@ -136,8 +172,6 @@ struct Product {
     part_number: Option<String>,
     #[serde(rename = "@filename")]
     filename: Option<String>,
-    #[serde(rename = "@id")]
-    id: Option<String>,
 }
 
 fn read_iq_manifest(path: &Path) -> Result<Manifest> {
@@ -176,15 +210,22 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
         "prg" => {
             let (fit, built_for) = prg_fit(&stem, watch, sdk_ids);
             let name = name_device_id(&stem).map(|d| stem[..stem.len() - d.len() - 1].to_string()).unwrap_or(stem.clone());
-            Some(Found { path: path.into(), file_name, name, kind: "prg", app_type: None, fit, built_for, size: meta.len(), modified })
+            // The UUID is in the first few hundred bytes; read only those.
+            let uuid = {
+                use std::io::Read;
+                let mut head = vec![0u8; 512];
+                std::fs::File::open(path).ok().and_then(|mut f| f.read(&mut head).ok()).and_then(|n| prg_uuid(&head[..n]))
+            };
+            Some(Found { path: path.into(), file_name, name, kind: "prg", app_type: None, fit, built_for, size: meta.len(), modified, uuid })
         }
         "iq" => {
+            let mut uuid = None;
             let (fit, built_for, app_type) = match read_iq_manifest(path) {
                 Ok(m) => {
                     let products = m.application.products.map(|p| p.product).unwrap_or_default();
                     let n = products.len();
                     let has = products.iter().any(|p| p.part_number.as_deref() == Some(watch.part_number));
-                    let _ = (&m.application.id, products.iter().map(|p| p.id.clone()).count());
+                    uuid = m.application.id.clone().map(|u| u.replace('-', "").to_ascii_lowercase());
                     if has {
                         (Fit::Exact, if n == 1 { "this watch".to_string() } else { format!("this watch, in a package for {n} devices") }, m.application.app_type)
                     } else {
@@ -193,25 +234,47 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
                 }
                 Err(e) => (Fit::Unknown, format!("unreadable: {e:#}"), None),
             };
-            Some(Found { path: path.into(), file_name, name: stem, kind: "iq", app_type, fit, built_for, size: meta.len(), modified })
+            Some(Found { path: path.into(), file_name, name: stem, kind: "iq", app_type, fit, built_for, size: meta.len(), modified, uuid })
         }
         _ => None,
     }
 }
 
-/// .prg and .iq files in the folders (and one level of sub-folders, as an SDK
-/// project keeps its builds in bin/), best fit first.
-pub fn scan(folders: &[PathBuf], watch: &Watch) -> Vec<Found> {
+/// .prg and .iq files in the folders and all their sub-folders, best fit
+/// first. The walk stops after MAX_ENTRIES files and folders or below
+/// MAX_DEPTH levels, and says so in `stopped`.
+pub fn scan(folders: &[PathBuf], watch: &Watch) -> Scan {
     let sdk_ids = sdk_device_ids(watch.part_number);
-    let mut out = Vec::new();
-    for f in folders {
-        let mut dirs = vec![f.clone()];
-        if let Ok(rd) = std::fs::read_dir(f) {
-            dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
-        }
-        for d in dirs {
-            let Ok(rd) = std::fs::read_dir(&d) else { continue };
-            out.extend(rd.flatten().filter_map(|e| found(&e.path(), watch, &sdk_ids)));
+    let mut found = Vec::new();
+    let mut seen = 0usize;
+    let mut stopped = None;
+    'folders: for f in folders {
+        let mut stack = vec![(f.clone(), 0usize)];
+        while let Some((dir, depth)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                seen += 1;
+                if seen > MAX_ENTRIES {
+                    stopped = Some(format!("stopped after {MAX_ENTRIES} files and folders; choose a smaller folder"));
+                    break 'folders;
+                }
+                let p = e.path();
+                // file_type does not follow links, so a link loop is not walked.
+                let Ok(t) = e.file_type() else { continue };
+                if t.is_dir() {
+                    let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    if SKIP_DIRS.contains(&name.as_str()) {
+                        continue;
+                    }
+                    if depth + 1 > MAX_DEPTH {
+                        stopped.get_or_insert_with(|| format!("folders deeper than {MAX_DEPTH} levels were left out"));
+                        continue;
+                    }
+                    stack.push((p, depth + 1));
+                } else if t.is_file() {
+                    found.extend(self::found(&p, watch, &sdk_ids));
+                }
+            }
         }
     }
     let rank = |f: Fit| match f {
@@ -220,8 +283,8 @@ pub fn scan(folders: &[PathBuf], watch: &Watch) -> Vec<Found> {
         Fit::Unknown => 2,
         Fit::Other => 3,
     };
-    out.sort_by(|a, b| rank(a.fit).cmp(&rank(b.fit)).then(b.modified.cmp(&a.modified)));
-    out
+    found.sort_by(|a, b| rank(a.fit).cmp(&rank(b.fit)).then(b.modified.cmp(&a.modified)));
+    Scan { found, stopped }
 }
 
 /// The bytes to put on the watch for a found app, and the name to give the file
@@ -244,6 +307,33 @@ mod tests {
         assert_eq!(normalise("fenix 9 Pro - inReach, Solar, 47mm"), "fenix9prosolar47mm");
         assert_eq!(normalise("fēnix 6 Pro Solar"), "fnix6prosolar");
         assert_eq!(normalise("fenix 6 Pro Solar"), "fenix6prosolar");
+    }
+
+    #[test]
+    fn reads_the_uuid_of_a_prg() {
+        // Header section, then the entry section as in ClassicAnalog.prg.
+        let mut b = vec![0xd0, 0x00, 0xd0, 0x0d, 0, 0, 0, 2, 0, 6];
+        b.extend([0x60, 0x60, 0xc0, 0xde, 0, 0, 0, 0x26, 0x00, 0x01]);
+        b.extend(hex::decode("38b309aeeb0f47ce9654701c10d8b1a7").unwrap());
+        b.extend([0u8; 20]);
+        assert_eq!(prg_uuid(&b).as_deref(), Some("38b309aeeb0f47ce9654701c10d8b1a7"));
+        assert_eq!(prg_uuid(b"\0\0\0\0"), None);
+    }
+
+    #[test]
+    fn scan_walks_sub_folders_within_limits() {
+        let root = std::env::temp_dir().join(format!("garminsync-scan-{}", std::process::id()));
+        let deep = root.join("a").join("b").join("bin");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::create_dir_all(root.join("node_modules")).unwrap();
+        std::fs::write(deep.join("Face-fenix9prosolar47mm.prg"), b"x").unwrap();
+        std::fs::write(root.join("node_modules").join("Other-fenix9prosolar47mm.prg"), b"x").unwrap();
+        let w = Watch { part_number: "006-B4955-00", description: "fenix 9 Pro - inReach, Solar, 47mm" };
+        let s = scan(&[root.clone()], &w);
+        assert_eq!(s.found.len(), 1, "node_modules is skipped");
+        assert_eq!(s.found[0].name, "Face");
+        assert!(s.stopped.is_none());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
