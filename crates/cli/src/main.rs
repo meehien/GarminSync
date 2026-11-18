@@ -81,6 +81,10 @@ enum Cmd {
     },
     /// List the Connect IQ apps installed on the watch (from GARMIN/Apps/OUT.BIN).
     Installed {
+        /// Every entry in the watch's order (built-in apps, glances and
+        /// activities too), with its kind and whether it is in the menu.
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         device: Option<String>,
     },
@@ -360,7 +364,13 @@ fn run(cmd: Cmd) -> Result<()> {
             dev.replace_file("GARMIN/Apps", &name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
             println!("GARMIN/Apps/{name} ({} bytes, {:?}); disconnect the watch to install it", bytes.len(), f.fit);
         }
-        Cmd::Installed { device } => {
+        Cmd::Installed { all: true, device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            for (i, e) in garminsync_core::installed::entries(&dev.read_path("GARMIN/Apps/OUT.BIN")?)?.iter().enumerate() {
+                println!("{i}\tkind {}\t{}\t{}\t{}", e.kind, if e.in_menu { "menu" } else { "-" }, e.name, e.uuid);
+            }
+        }
+        Cmd::Installed { device, .. } => {
             let dev = mtp::Device::open(&pick(&device)?.id, false)?;
             for a in garminsync_core::installed::parse(&dev.read_path("GARMIN/Apps/OUT.BIN")?)? {
                 println!("{}\t{}\tkind {}\tversion {}\t{} bytes\t{}", a.name, a.file_name, a.kind, a.version, a.size, a.uuid);

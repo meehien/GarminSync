@@ -34,7 +34,7 @@ window.__TAURI_INTERNALS__ = {
         { name: "2026-11-17-07-12-03.fit", size: 412000, id: "a1", saved: false, on_watch: true, restored: false, summary: { start: 1794899523, created: 1163834723, sport: "Running", elapsed: 3020, timer: 2950, distance: 8420, avg_hr: 148 } },
         { name: "2026-11-15-10-01-44.fit", size: 1210000, id: "a2", saved: true, on_watch: true, restored: false, summary: { start: 1794733304, created: 1163668504, sport: "Hiking", elapsed: 11800, timer: 10900, distance: 14310, avg_hr: 121 } },
         { name: "2026-10-02-09-30-00.fit", size: 980000, id: "", saved: true, on_watch: false, restored: false, summary: { start: 1791019800, created: 1159955000, sport: "Cycling", elapsed: 7200, timer: 6900, distance: 41200, avg_hr: 131 } } ];
-      case "scan_apps": return { prg_files: [], pending_removal: ["be81"], pending_menu: [["c0ffee15600d200a", 2, false]],
+      case "scan_apps": return { prg_files: [], pending_order: [], pending_removal: ["be81"], pending_menu: [["c0ffee15600d200a", 2, false]],
         entries: [
           { uuid: "c0ffee15600d20d7", kind: 1, name: "ECG App", in_menu: true, ciq: false, version: 0, size: 0 },
           { uuid: "c0ffee15600d200a", kind: 2, name: "Weather", in_menu: true, ciq: false, version: 0, size: 0 },

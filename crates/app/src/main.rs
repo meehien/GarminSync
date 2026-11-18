@@ -638,6 +638,9 @@ struct AppScan {
     entries: Vec<garminsync_core::installed::Entry>,
     /// (uuid, kind, in_menu) that an IN.BIN on the watch changes.
     pending_menu: Vec<(String, u64, bool)>,
+    /// The order of a waiting IN.BIN as (uuid, kind): the menus' order after
+    /// the next disconnect. Empty when nothing waits.
+    pending_order: Vec<(String, u64)>,
 }
 
 #[derive(Serialize, Clone)]
@@ -670,12 +673,14 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
         }
         let out_bin = dev.read_path("GARMIN/Apps/OUT.BIN").ok();
         let installed = out_bin.as_deref().map(|b| garminsync_core::installed::parse(b).unwrap_or_default()).unwrap_or_default();
-        let (pending_removal, pending_menu) = match (&out_bin, dev.read_path("GARMIN/Apps/IN.BIN").ok()) {
-            (Some(o), Some(i)) => garminsync_core::installed::pending_changes(o, &i).unwrap_or_default(),
+        let in_bin = dev.read_path("GARMIN/Apps/IN.BIN").ok();
+        let (pending_removal, pending_menu) = match (&out_bin, &in_bin) {
+            (Some(o), Some(i)) => garminsync_core::installed::pending_changes(o, i).unwrap_or_default(),
             _ => (Vec::new(), Vec::new()),
         };
+        let pending_order = in_bin.as_deref().map(|i| garminsync_core::installed::in_order(i).unwrap_or_default()).unwrap_or_default();
         let entries = out_bin.as_deref().map(|b| garminsync_core::installed::entries(b).unwrap_or_default()).unwrap_or_default();
-        Ok(AppScan { found, stopped, installed, prg_files, pending_removal, entries, pending_menu })
+        Ok(AppScan { found, stopped, installed, prg_files, pending_removal, entries, pending_menu, pending_order })
     })
     .await
     .map_err(err)?

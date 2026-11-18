@@ -25,6 +25,17 @@ const views = [
   ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
   ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
   ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show what can be reinstalled"); await p.waitForSelector("text=TopoActive Central Europe"); }],
+  ["apps-drag", async (p) => {
+    await p.click("nav >> text=Apps"); await p.waitForSelector("text=ECG App");
+    const row = (n) => p.locator(".row[data-kind='1']", { hasText: n }).first();
+    await row("Weather").scrollIntoViewIfNeeded();
+    // Weather the app is the second app in the menu; it is dragged above ECG App.
+    const h = await row("Weather").locator(".handle").boundingBox(), t = await row("ECG App").boundingBox();
+    await p.mouse.move(h.x + 5, h.y + 5); await p.mouse.down();
+    await p.mouse.move(h.x + 5, t.y + 4, { steps: 8 });
+    const names = await p.$$eval(".row[data-kind='1'] .t", (ts) => ts.map((t) => t.textContent));
+    if (names[0] !== "Weather") throw new Error("drag did not move the row: " + names.join(", "));
+  }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
   ["music", async (p) => { await p.click("nav >> text=Music"); await p.waitForSelector("text=Running Mix"); }],
   ["playlists", async (p) => { await p.click("nav >> text=Music"); await p.click("text=Long run"); await p.waitForSelector(".trow"); }],

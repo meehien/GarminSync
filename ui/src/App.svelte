@@ -91,7 +91,18 @@
     e.kind === 7 ? "music provider" : e.kind === 3 ? "watch face" : e.kind === 8 ? "activity" : (e.ciq ? "" : "built-in ") + (e.kind === 2 ? "glance" : "app");
   const pendingMenu = (e) => apps?.pending_menu.find((p) => p[0] === e.uuid && p[1] === e.kind);
   const shownInMenu = (e) => (pendingMenu(e) ? pendingMenu(e)[2] : e.in_menu);
-  let entries = $derived(apps ? apps.entries : []);
+  // The entries in the order the menus will have: that of a waiting IN.BIN
+  // when there is one, else the watch's own.
+  let entries = $derived.by(() => {
+    if (!apps) return [];
+    const po = apps.pending_order ?? [];
+    if (!po.length) return apps.entries;
+    const at = (e) => {
+      const i = po.findIndex((p) => p[0] === e.uuid && p[1] === e.kind);
+      return i < 0 ? Infinity : i;
+    };
+    return [...apps.entries].sort((a, b) => at(a) - at(b));
+  });
   let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
   let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
   let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
@@ -438,6 +449,62 @@
     } else {
       changeApps([{ op: "menu", uuid: e.uuid, kind: e.kind, in_menu: !shownInMenu(e) }], `${shownInMenu(e) ? "take out of the menu" : "add to the menu"}: ${e.name}`);
     }
+  }
+
+  // Dragging a row by its handle moves it among the rows of the same kind
+  // (apps, glances, watch faces or activities); dropping it saves that
+  // order in IN.BIN, which the watch takes when it is disconnected.
+  let drag = $state(null);
+  const draggable = (e) => e.kind !== 7 && (e.ciq || shownInMenu(e)) && !apps?.pending_removal.includes(e.uuid);
+  const orderOf = (list, kind) => list.filter((x) => x.kind === kind && draggable(x)).map((x) => x.uuid);
+  function shown(list) {
+    if (!drag) return list;
+    const rows = drag.order.map((u) => list.find((e) => e.uuid === u && e.kind === drag.kind)).filter(Boolean);
+    let i = 0;
+    return list.map((e) => (e.kind === drag.kind && drag.order.includes(e.uuid) ? rows[i++] : e));
+  }
+  function startDrag(ev, e, list) {
+    if (busy) return;
+    const order = orderOf(list, e.kind);
+    drag = { kind: e.kind, key: e.uuid, order, start: [...order] };
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+    ev.preventDefault();
+  }
+  function moveDrag(ev) {
+    if (!drag) return;
+    const over = [...document.querySelectorAll(`[data-drag][data-kind="${drag.kind}"]`)].find((r) => {
+      const b = r.getBoundingClientRect();
+      return ev.clientY >= b.top && ev.clientY < b.bottom;
+    });
+    const to = over ? drag.order.indexOf(over.dataset.uuid) : -1;
+    const from = drag.order.indexOf(drag.key);
+    if (to < 0 || to === from) return;
+    const o = [...drag.order];
+    o.splice(from, 1);
+    o.splice(to, 0, drag.key);
+    drag.order = o;
+  }
+  async function saveOrder(kind, order, start) {
+    if (order.join() === start.join()) return;
+    await changeApps([{ op: "order", kind, uuids: order }], "menu order");
+  }
+  async function endDrag() {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    await saveOrder(d.kind, d.order, d.start);
+  }
+  // The handle also takes the arrow keys: one place up or down.
+  async function keyMove(ev, e, list) {
+    if (busy || (ev.key !== "ArrowUp" && ev.key !== "ArrowDown")) return;
+    ev.preventDefault();
+    const start = orderOf(list, e.kind);
+    const from = start.indexOf(e.uuid);
+    const to = from + (ev.key === "ArrowUp" ? -1 : 1);
+    if (to < 0 || to >= start.length) return;
+    const order = [...start];
+    [order[from], order[to]] = [order[to], order[from]];
+    await saveOrder(e.kind, order, start);
   }
 
   async function cancelChanges() {
@@ -941,7 +1008,13 @@
             <div class="pendingbar"><span>{pendingCount} change{pendingCount === 1 ? "" : "s"} waiting: the watch applies them when you disconnect it.</span><button class="btn" disabled={!!busy} onclick={cancelChanges} title={apps.pending_removal.length ? "Undoes the menu changes; a removed app's file is already deleted" : "Undoes the menu changes"}>Cancel changes</button></div>
           {/if}
           {#snippet entryRow(e)}
-            <div class="row">
+            <div class="row" class:dragging={drag?.key === e.uuid && drag?.kind === e.kind} data-kind={e.kind} data-uuid={e.uuid} data-drag={draggable(e) ? "" : undefined}>
+              {#if draggable(e)}
+                {@const list = e.kind === 8 ? menuActivities : menuApps}
+                <span class="handle" role="button" tabindex="0" aria-label={`Move ${e.name}: drag, or use the arrow keys`} title="Drag to change the order in the watch's menu"
+                  onpointerdown={(ev) => startDrag(ev, e, list)} onpointermove={moveDrag} onpointerup={endDrag} onpointercancel={endDrag}
+                  onkeydown={(ev) => keyMove(ev, e, list)}>⠿</span>
+              {:else}<span class="handle off" aria-hidden="true"></span>{/if}
               <span class:accent={e.ciq}><Icon name={e.kind === 7 ? "music" : e.kind === 8 ? "activity" : e.kind === 3 ? "watch" : "apps"} size={18} /></span>
               <div class="grow">
                 <div class="t">{e.name}</div>
@@ -957,9 +1030,10 @@
             </div>
           {/snippet}
           {#if apps}
-            <div class="list">{#each menuApps as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>
+            <div class="muted small">Drag ⠿ to put the apps, glances and activities in the order you want in the watch's menus; the watch takes the new order when you disconnect it.</div>
+            <div class="list">{#each shown(menuApps) as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>
             <button class="fold" onclick={() => (showActivities = !showActivities)}>{showActivities ? "▾" : "▸"} Activities in the menu ({menuActivities.length})</button>
-            {#if showActivities}<div class="list">{#each menuActivities as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
+            {#if showActivities}<div class="list">{#each shown(menuActivities) as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
             <button class="fold" onclick={() => (showHidden = !showHidden)}>{showHidden ? "▾" : "▸"} Built-ins not in the menus ({notInMenu.length})</button>
             {#if showHidden}<div class="list">{#each notInMenu as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
           {/if}
@@ -1275,6 +1349,10 @@
   .seg button { border: 1px solid var(--line-2); background: transparent; color: var(--muted); padding: 3px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; }
   .seg button.on { background: #04395e; border-color: var(--accent); color: var(--strong); }
   .pick { cursor: pointer; }
+  .handle { flex: none; width: 14px; margin-right: -4px; color: var(--muted); cursor: grab; user-select: none; touch-action: none; text-align: center; }
+  .handle.off { cursor: default; }
+  .handle:focus-visible { outline: 1px solid var(--accent); border-radius: 2px; }
+  .row.dragging { background: var(--panel); outline: 1px solid var(--accent); cursor: grabbing; }
   .scrim { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, 0.55); }
   .dialog { width: min(400px, 100%); background: var(--panel, var(--bg)); border: 1px solid var(--line-2); border-radius: 8px; padding: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); }
   .dialog h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--text); }
