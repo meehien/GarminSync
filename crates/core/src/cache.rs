@@ -10,7 +10,7 @@ use anyhow::Result;
 use crate::paths;
 use md5::{Digest, Md5};
 
-use crate::updates::{FileInfo, download};
+use crate::updates::{Remote, download};
 
 
 fn md5_of(p: &PathBuf) -> Result<String> {
@@ -27,10 +27,12 @@ fn md5_of(p: &PathBuf) -> Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-/// The local copy of `file`, downloaded if it is not cached yet.
-pub fn fetch(file: &FileInfo, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
+/// The local copy of `file`, downloaded if it is not cached yet. `salt`
+/// adds the download token (see updates::download).
+pub fn fetch(file: &Remote, salt: &str, progress: &mut dyn FnMut(u64, u64)) -> Result<PathBuf> {
     let d = paths::cache_dir()?.join(file.md5.to_ascii_lowercase());
-    let name = file.url.rsplit('/').next().unwrap_or("file").to_string();
+    let first = file.urls.first().map(String::as_str).unwrap_or("file");
+    let name = first.split('?').next().unwrap_or(first).rsplit('/').next().unwrap_or("file").to_string();
     let p = d.join(&name);
     if p.exists() && md5_of(&p).map(|m| m.eq_ignore_ascii_case(&file.md5)).unwrap_or(false) {
         return Ok(p);
@@ -39,7 +41,7 @@ pub fn fetch(file: &FileInfo, progress: &mut dyn FnMut(u64, u64)) -> Result<Path
     let part = d.join(format!("{name}.part"));
     {
         let mut w = BufWriter::new(File::create(&part)?);
-        download(file, &mut w, progress)?;
+        download(file, salt, &mut w, progress)?;
         w.flush()?;
     }
     fs::rename(&part, &p)?;

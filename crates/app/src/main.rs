@@ -51,15 +51,11 @@ struct Info {
 }
 
 #[derive(Serialize, Clone)]
-struct Row {
-    part: String,
-    description: String,
-    installed: Option<String>,
-    offered: Option<String>,
-    action: String,
-    size: i64,
-    target: String,
-    changelog: Vec<String>,
+struct UpdateList {
+    offers: Vec<updates::Offer>,
+    /// "universal", or the service's map type when GarminSync can not update
+    /// this watch's maps yet.
+    maps: String,
 }
 
 #[derive(Serialize, Clone)]
@@ -219,52 +215,38 @@ async fn device_info(id: String) -> Result<Info, String> {
     .map_err(err)?
 }
 
-fn plan_for(id: &str, language: &str) -> Result<(mtp::Device, Vec<updates::PlanItem>), String> {
-    let dev = mtp::Device::open(id, true).map_err(err)?;
+fn check_for(id: &str, language: &str, write: bool) -> Result<(mtp::Device, updates::Service, updates::Check), String> {
+    let dev = mtp::Device::open(id, write).map_err(err)?;
     let x = read_xml(&dev)?;
-    let reply = updates::query(&x, language).map_err(err)?;
-    Ok((dev, updates::plan(&x, &reply)))
+    let svc = updates::Service::new(language);
+    let check = updates::Check::run(&svc, &x).map_err(err)?;
+    Ok((dev, svc, check))
 }
 
 #[tauri::command]
-async fn check_updates(st: State<'_, AppState>, id: String) -> Result<Vec<Row>, String> {
+async fn check_updates(st: State<'_, AppState>, id: String) -> Result<UpdateList, String> {
     let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
     tauri::async_runtime::spawn_blocking(move || {
-        let (_, plan) = plan_for(&id, &lang)?;
-        Ok(plan
-            .into_iter()
-            .filter(|i| i.update.file_type == "Firmware")
-            .map(|i| {
-                let (d, f) = i.update.target();
-                Row {
-                    part: i.update.part_number.clone(),
-                    description: i.update.description.clone(),
-                    installed: i.installed.as_ref().map(|v| v.to_string()),
-                    offered: i.offered.as_ref().map(|v| v.to_string()),
-                    action: format!("{:?}", i.action),
-                    size: i.update.files.iter().map(|f| f.size).sum(),
-                    target: format!("{d}/{f}"),
-                    changelog: i.update.changelog.clone(),
-                }
-            })
-            .collect())
+        let (_, _, c) = check_for(&id, &lang, false)?;
+        let maps = if c.maps.is_empty() && c.map_reinstalls.is_empty() { c.map_type.clone() } else { "universal".into() };
+        Ok(UpdateList { offers: c.offers(), maps })
     })
     .await
     .map_err(err)?
 }
 
+/// Installs the offers named by `keys` (software parts and maps).
 #[tauri::command]
-async fn install(app: AppHandle, st: State<'_, AppState>, id: String, parts: Vec<String>) -> Result<(), String> {
+async fn install(app: AppHandle, st: State<'_, AppState>, id: String, keys: Vec<String>) -> Result<(), String> {
     use garminsync_core::install::{Progress as P, install};
     let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
     tauri::async_runtime::spawn_blocking(move || {
-        let (dev, plan) = plan_for(&id, &lang)?;
-        let items: Vec<&updates::PlanItem> = plan
-            .iter()
-            .filter(|i| i.action == updates::Action::Update)
-            .filter(|i| parts.iter().any(|p| i.update.part_number.trim_end_matches("-META") == p))
-            .collect();
-        install(&dev, &items, &mut |p| match p {
+        let salt = garminsync_core::keys::load().download_salt;
+        if salt.is_empty() && keys.iter().any(|k| k.starts_with("map:")) {
+            return Err("Map downloads need Garmin's service keys: import them in Settings first.".to_string());
+        }
+        let (dev, svc, check) = check_for(&id, &lang, true)?;
+        install(&dev, &svc, &check, &keys, &salt, &mut |p| match p {
             P::Download { part, done, total } => emit(&app, "install", "download", part, done, total, ""),
             P::Transfer { part, done, total } => emit(&app, "install", "transfer", part, done, total, ""),
             P::Installed { part } => emit(&app, "install", "installed", part, 1, 1, ""),
@@ -529,9 +511,7 @@ struct MusicList {
 }
 
 fn storage_free(dev: &mtp::Device) -> Option<u64> {
-    let st = dev.storage().ok()?;
-    let props = dev.properties(&st.id).ok()?;
-    props.iter().find(|(n, _)| n == "storage.free_bytes").and_then(|(_, v)| v.parse().ok())
+    dev.free_bytes()
 }
 
 #[tauri::command]

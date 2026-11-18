@@ -259,6 +259,13 @@ impl Device {
         Ok(self.children(parent)?.into_iter().find(|o| o.name.eq_ignore_ascii_case(name)))
     }
 
+    /// Free bytes on the device's storage.
+    pub fn free_bytes(&self) -> Option<u64> {
+        let st = self.storage().ok()?;
+        let props = self.properties(&st.id).ok()?;
+        props.iter().find(|(n, _)| n == "storage.free_bytes").and_then(|(_, v)| v.parse().ok())
+    }
+
     /// The object at a "/" separated path from the storage root, if present.
     pub fn find(&self, path: &str) -> Result<Option<Object>> {
         let mut cur = self.storage()?;

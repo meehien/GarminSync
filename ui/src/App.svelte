@@ -2,7 +2,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { ask, open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
 
   const win = getCurrentWindow();
@@ -11,7 +11,7 @@
   let selected = $state(null);
   let info = $state(null);
   let tab = $state("overview");
-  let rows = $state(null);
+  let upd = $state(null);
   let checking = $state(false);
   let apps = $state(null);
   let scanning = $state(false);
@@ -22,7 +22,7 @@
   let settings = $state({ app_folders: [] });
   let dataDir = $state("");
   let filter = $state("");
-  let showAll = $state(false);
+  let showMore = $state(false);
   let maximized = $state(false);
   let music = $state(null);
   let musicSection = $state("Music");
@@ -56,9 +56,11 @@
   const match = (...xs) => !filter || xs.some((x) => (x ?? "").toLowerCase().includes(filter.toLowerCase()));
 
   let current = $derived(devices.watches.find((w) => w.id === selected));
-  let updatesOnly = $derived(rows ? rows.filter((r) => r.action === "Update") : []);
-  let shownRows = $derived(rows ? (showAll ? rows : updatesOnly).filter((r) => match(r.description, r.part)) : []);
-  let downloadSize = $derived(updatesOnly.reduce((a, r) => a + r.size, 0));
+  let updatesOnly = $derived(upd ? upd.offers.filter((o) => o.action === "Update") : []);
+  let shownUpdates = $derived(updatesOnly.filter((o) => match(o.name, o.part)));
+  let newMaps = $derived(upd ? upd.offers.filter((o) => o.action === "Available" && match(o.name, o.part)) : []);
+  let reinstalls = $derived(upd ? upd.offers.filter((o) => o.action === "Reinstall" && match(o.name, o.part)).sort((a, b) => b.map - a.map) : []);
+  let downloadSize = $derived(updatesOnly.reduce((a, o) => a + o.size, 0));
   let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact" || f.fit === "probable") : []);
   let shownApps = $derived(apps ? apps.found.filter((f) => match(f.name, f.file_name, f.app_type)) : []);
   let tracks = $derived(music ? music.tracks.filter((t) => match(t.path, t.section)) : []);
@@ -118,7 +120,7 @@
   async function select(id) {
     selected = id;
     info = null;
-    rows = null;
+    upd = null;
     apps = null;
     music = null;
     maps = null;
@@ -335,20 +337,31 @@
     if (!selected) return;
     checking = true;
     try {
-      rows = await invoke("check_updates", { id: selected });
-      note(`${rows.filter((r) => r.action === "Update").length} updates, ${rows.length} parts checked`);
+      upd = await invoke("check_updates", { id: selected });
+      note(`${upd.offers.filter((o) => o.action === "Update").length} updates, ${upd.offers.length} items checked`);
     } catch (e) {
       fail(e);
     }
     checking = false;
   }
 
-  async function installAll() {
+  /// Installs offers. Maps are large and change what is on the watch, so
+  /// they are confirmed first.
+  async function installOffers(list) {
+    const mapsIn = list.filter((o) => o.map);
+    if (mapsIn.length) {
+      if (!keys?.download_salt) {
+        fail("Map downloads need Garmin's service keys: import them in Settings first.");
+        return;
+      }
+      const what = mapsIn.map((o) => `${o.name} (${fmtSize(o.size)})`).join(", ");
+      if (!(await ask(`${what}: download from Garmin and write to the watch?`, { title: "GarminSync", kind: "info" }))) return;
+    }
     error = "";
     outputOpen = true;
     busy = { job: "install", stage: "start", part: "", done: 0, total: 1, message: "" };
     try {
-      await invoke("install", { id: selected, parts: updatesOnly.map((r) => r.part) });
+      await invoke("install", { id: selected, keys: list.map((o) => o.key) });
       await check();
     } catch (e) {
       fail(e);
@@ -572,9 +585,9 @@
           <div class="grid">
             <button class="tile" onclick={() => (tab = "updates")}>
               <h3><Icon name="update" />Updates {#if updatesOnly.length}<b class="badge">{updatesOnly.length}</b>{/if}</h3>
-              {#if rows === null}<div class="big muted">{checking ? "Checking…" : "–"}</div><div class="sub">Garmin's update service</div>
-              {:else if updatesOnly.length}<div class="big">{fmtSize(downloadSize)}</div><div class="sub">{updatesOnly.map((r) => r.description).slice(0, 2).join(", ")}</div>
-              {:else}<div class="big ok">Up to date</div><div class="sub">{rows.length} parts checked</div>{/if}
+              {#if upd === null}<div class="big muted">{checking ? "Checking…" : "–"}</div><div class="sub">Software and maps</div>
+              {:else if updatesOnly.length}<div class="big">{fmtSize(downloadSize)}</div><div class="sub">{updatesOnly.map((o) => o.name).slice(0, 2).join(", ")}</div>
+              {:else}<div class="big ok">Up to date</div><div class="sub">{upd.offers.length} items checked</div>{/if}
             </button>
             <button class="tile" onclick={() => (tab = "apps")}>
               <h3><Icon name="apps" />Apps {#if fitting.length}<b class="badge grey">{fitting.length}</b>{/if}</h3>
@@ -601,27 +614,34 @@
           </div>
         {:else if tab === "updates"}
           <div class="sect">
-            <h2>Updates{#if rows}&nbsp;·&nbsp;{updatesOnly.length} of {rows.length}{/if}</h2>
+            <h2>Updates{#if upd}&nbsp;·&nbsp;{updatesOnly.length}{/if}</h2>
             <div class="actions">
               <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
-              {#if updatesOnly.length}<button class="btn primary" disabled={!!busy} onclick={installAll}>Install {fmtSize(downloadSize)}</button>{/if}
+              {#if updatesOnly.length}<button class="btn primary" disabled={!!busy} onclick={() => installOffers(updatesOnly)}>Install {fmtSize(downloadSize)}</button>{/if}
             </div>
           </div>
-          {#if rows}
-            {#if shownRows.length}
+          {#if upd}
+            {#if shownUpdates.length}
               <div class="list">
-                {#each shownRows as r (r.part)}
-                  <div class="row">
-                    <span class:accent={r.action === "Update"}><Icon name="update" size={18} /></span>
-                    <div class="grow"><div class="t">{r.description}</div><div class="s mono">{r.part} · {fmtSize(r.size)}</div></div>
-                    <span class="chip" class:info={r.action === "Update"}>{r.action === "Update" ? `${r.installed} → ${r.offered}` : r.action === "NotInstalled" ? "not installed" : (r.installed ?? r.offered)}</span>
-                  </div>
-                {/each}
+                {#each shownUpdates as o (o.key)}{@render offerRow(o, false)}{/each}
               </div>
             {:else}
-              <div class="emptybox ok">Everything on the watch is current.</div>
+              <div class="emptybox ok">Everything on the watch is current: software and maps.</div>
             {/if}
-            <label class="small muted"><input type="checkbox" bind:checked={showAll} /> Show all {rows.length} parts</label>
+            {#if upd.maps !== "universal"}
+              <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
+            {/if}
+            <label class="small muted"><input type="checkbox" bind:checked={showMore} /> Show maps to add and what can be reinstalled</label>
+            {#if showMore}
+              {#if newMaps.length}
+                <div class="sect"><h2>Maps to add&nbsp;·&nbsp;{newMaps.length}</h2></div>
+                <div class="list">{#each newMaps as o (o.key)}{@render offerRow(o, true)}{/each}</div>
+              {/if}
+              {#if reinstalls.length}
+                <div class="sect"><h2>On the watch&nbsp;·&nbsp;{reinstalls.length}</h2></div>
+                <div class="list">{#each reinstalls as o (o.key)}{@render offerRow(o, true)}{/each}</div>
+              {/if}
+            {/if}
           {/if}
         {:else if tab === "apps"}
           <div class="sect"><h2>App folders</h2><button class="btn" onclick={addFolder}><Icon name="folder" size={14} />Add folder…</button></div>
@@ -810,6 +830,16 @@
     </div>
   </footer>
 </div>
+
+{#snippet offerRow(o, button)}
+  <div class="row">
+    <span class:accent={o.action === "Update"}><Icon name={o.map ? "map" : "update"} size={18} /></span>
+    <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.part, fmtSize(o.size)].join(" · ")}</div>
+      {#if o.notes.length}<div class="s">{o.notes.slice(0, 3).join(" ")}</div>{/if}</div>
+    <span class="chip" class:info={o.action === "Update"}>{o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
+    {#if button}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.action === "Available" ? "Install" : "Reinstall"}</button>{/if}
+  </div>
+{/snippet}
 
 <style>
   .frame { height: 100%; display: flex; flex-direction: column; border: 1px solid #3c3c3c; }

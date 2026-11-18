@@ -6,20 +6,24 @@ I wrote it for a fenix 6 Pro and a fenix 9 Pro, however other watches that conne
 
 ## What it does
 
-- Checks Garmin's update service for every part the watch has installed (system software, sub-chip firmware, voice and text packs, fonts, speech models etc.) and installs the ones that are newer.
+- Checks Garmin's update services for the software of the watch (system software, sub-chip firmware, voice packs etc.) and for its maps, and installs what is newer. Maps which are not on the watch can be added from the same list and anything on it can be installed again.
 - Backs up the watch: either only Garmin's own files (settings, logs, update metadata) or everything on it.
 - Downloads firmware packages without touching the watch, e.g. to keep a copy of a version.
 - Shows the watches as soon as Windows sees them (no polling).
 
-Activity sync with Garmin Connect and map updates are not there yet as they need a Garmin account and a different service.
+Activity sync with Garmin Connect is not there yet as it needs a Garmin account. FEATURES.md has the list of what GarminSync does.
 
 ## How it works
 
-Garmin Express sends the watch's own `GARMIN/GarminDevice.xml` to Garmin's update service and gets back the list of parts the service has for that watch. The request is a protobuf message posted to `omt.garmin.com` (`SoftwareUpdateService/GetAllUnitSoftwareUpdates`) and needs no account, which means anyone can check what is available for a given watch. Each entry in the reply has the part number, the version, the path on the watch, the download URL and its MD5. GarminSync does the same request and compares the versions part by part with the ones in `GarminDevice.xml` because the service sometimes has an older version than the watch (e.g. `MusclMap.fit` is 3.02 on my fenix 9 Pro and 3.01 on the server), so a part is only installed if the service has a newer version. The downloads come straight from Garmin's servers, as with Express, and are checked against the MD5 before they go on the watch.
+Garmin Express 7.29 sends the watch's own `GARMIN/GarminDevice.xml` to two services on `omt.garmin.com`: `api/device-software/v1/updates` for the software and `api/maps/universal/update` for the maps. Neither needs an account, which means anyone can check what is available for a given watch. The service decides what is newer than the watch from the part numbers and versions in the XML, so GarminSync shows what it says and does not compare versions itself. Each software entry has the target path on the watch and the download URL with its MD5. A map comes as a set of files with their MD5s. Before writing the files of a map GarminSync asks the service to activate it for the watch because the reply has the unlock files (`.gma`) the watch needs to show the map. The map hosts only serve a file with a download token which Express computes with a salt from its own code (see below). The software downloads work without it. All downloads come straight from Garmin's servers as with Express and are checked against the MD5 before they go on the watch.
 
 The watch itself is reached through Windows Portable Devices (WPD), i.e. the MTP stack that comes with Windows, so no driver is needed. A new file is first written under a temporary name and only then replaces the old one in order to leave the old file in place if a transfer fails half way. System software is installed by the watch itself after it is disconnected.
 
 Each time it is connected the watch first shows up in Garmin USB mode for a moment and then switches to MTP by itself if its USB mode is set to MTP, so GarminSync only shows that the watch is connecting. If the USB mode is set to Garmin the watch waits for its MTP prompt to be accepted, as on the fenix 9 the PC can not switch it (Express can not do it either and logs that the device does not support remounting).
+
+## Garmin's keys
+
+Signing in and the map downloads need values which Garmin gives the Express client (the OAuth1 consumer key/secret and the salt of the download token). They are the same for every installation of Express, however they are not in this repository. GarminSync reads them from an installed Express (Import from Garmin Express in Settings or `GarminSync-cli import-keys`) and keeps them in `GarminSyncData/garmin-keys.json` where they can also be typed in.
 
 ## Portable
 
@@ -37,11 +41,13 @@ The folder has:
 
 ```
 GarminSync-cli devices                     list the MTP devices
-GarminSync-cli check [--all]               what is newer on Garmin's servers
-GarminSync-cli update [PART...] [--dry-run]   download and install newer parts
+GarminSync-cli check [--all]               what is newer on Garmin's servers (software and maps)
+GarminSync-cli update [ITEM...] [--dry-run]   download and install updates (maps as map:<part>)
 GarminSync-cli fetch OUT [PART...]         download parts into a folder, watch untouched
 GarminSync-cli dump OUT [--system] [--resume]   copy the watch with every file's properties
 GarminSync-cli put FILE DIR                put a file into a folder on the watch (replaced only once complete)
+GarminSync-cli import-keys [DIR]           take Garmin's keys from an installed Garmin Express
+GarminSync-cli keys                        show the keys (secrets shortened)
 GarminSync-cli write-test                  write, replace and delete a file in GARMIN/GarminSync-test
 ```
 
@@ -64,7 +70,7 @@ Layout:
 
 | Path | What it is |
 |---|---|
-| `crates/core` | device access (WPD), `GarminDevice.xml`, the update service, downloads, install, backup |
+| `crates/core` | device access (WPD), `GarminDevice.xml`, Garmin's update services, downloads, install, backup |
 | `crates/cli` | `GarminSync-cli` |
 | `crates/app` | the Tauri app (Windows only) |
 | `ui` | the app's interface (Svelte) |

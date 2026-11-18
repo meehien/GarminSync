@@ -1,11 +1,12 @@
-//! Installs planned parts on a watch: each file is downloaded into the cache
-//! (MD5 checked), then written next to the old one and swapped in.
+//! Installs what the update services offer, the way Express does it: each
+//! file is downloaded into the cache (MD5 checked), then written next to the
+//! old one on the watch and swapped in.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 use crate::cache;
 use crate::mtp::Device;
-use crate::updates::PlanItem;
+use crate::updates::{self, Check, Remote, Service, SoftwareUpdate, UniversalMap};
 
 pub enum Progress<'a> {
     Download { part: &'a str, done: u64, total: u64 },
@@ -13,17 +14,125 @@ pub enum Progress<'a> {
     Installed { part: &'a str },
 }
 
-pub fn install(dev: &Device, items: &[&PlanItem], progress: &mut dyn FnMut(Progress)) -> Result<()> {
-    for i in items {
-        let part = i.update.part_number.as_str();
-        let (dir, name) = i.update.target();
-        for f in &i.update.files {
-            let local = cache::fetch(f, &mut |done, total| progress(Progress::Download { part, done, total }))?;
-            let mut r = std::fs::File::open(&local)?;
-            let total = f.size as u64;
-            dev.replace_file(&dir, &name, total, &mut r, &mut |done| progress(Progress::Transfer { part, done, total }))?;
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn put(dev: &Device, path: &str, local: &std::path::Path, part: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let (dir, name) = split(path);
+    let total = std::fs::metadata(local)?.len();
+    // The new file is written beside the old one; when both do not fit, the
+    // old one goes first, as Express does it for every file.
+    if dev.free_bytes().is_some_and(|f| f < total) {
+        if let Some(o) = dev.find(path)? {
+            dev.delete(&o.id)?;
+        }
+    }
+    let mut r = std::fs::File::open(local)?;
+    dev.replace_file(dir, name, total, &mut r, &mut |done| progress(Progress::Transfer { part, done, total }))?;
+    Ok(())
+}
+
+/// Installs the offers named by `keys` (Offer::key): software parts with
+/// their metadata entries, then maps. `salt` is the download token salt.
+pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let mut sw: Vec<&SoftwareUpdate> = check
+        .software
+        .iter()
+        .filter(|u| u.data_type != "UpdateMetadata" && keys.contains(&u.part_number))
+        .collect();
+    sw.sort_by_key(|u| u.installation.order);
+    for u in sw {
+        let part = u.part_number.as_str();
+        for f in std::iter::once(u).chain(check.meta_of(part)) {
+            let local = cache::fetch(&f.remote(), salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
+            let (d, n) = f.target();
+            put(dev, &if d.is_empty() { n } else { format!("{d}/{n}") }, &local, part, progress)?;
         }
         progress(Progress::Installed { part });
     }
+    for key in keys.iter().filter(|k| k.starts_with("map:")) {
+        let Some(m) = check.map(key) else { bail!("{key}: not offered any more, check again") };
+        install_map(dev, svc, check, m, salt, progress)?;
+    }
+    Ok(())
+}
+
+/// One universal map: space check, the server's cleanup rules, downloads,
+/// activation, the new files, removal of the old ones, then the unlocks.
+fn install_map(dev: &Device, svc: &Service, check: &Check, m: &UniversalMap, salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let part = m.display_name.as_str();
+    let mut files: Vec<(updates::Content, Remote)> = m.files()?;
+    if files.is_empty() {
+        bail!("{part}: the service lists no files for it");
+    }
+    files.sort_by_key(|(_, r)| r.size);
+
+    // Space as Express counts it: the new files, less what they replace and
+    // less the map's old files.
+    let size_on = |path: &str| -> Result<u64> { Ok(dev.find(path)?.and_then(|o| o.size).unwrap_or(0)) };
+    let mut need: i64 = 0;
+    for (c, r) in &files {
+        need += r.size as i64 - size_on(&c.file_name)? as i64;
+    }
+    let old: Vec<&str> = m
+        .files_to_remove
+        .iter()
+        .map(|f| f.file_name.as_str())
+        .filter(|f| !files.iter().any(|(c, _)| c.file_name.eq_ignore_ascii_case(f)))
+        .collect();
+    let mut freed: i64 = 0;
+    for f in &old {
+        freed += size_on(f)? as i64;
+    }
+    let free = dev.free_bytes().unwrap_or(0) as i64;
+    if need - freed > free {
+        bail!("{part}: needs {} MB more than the watch has free", (need - freed - free) / 1_000_000 + 1);
+    }
+
+    let mut local = Vec::new();
+    for (c, r) in &files {
+        local.push((c.file_name.clone(), cache::fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?));
+    }
+    // Everything is downloaded before the watch is touched, and the map is
+    // activated only then, so a failure up to here leaves the watch as it was.
+    let id = m.option().map(|o| o.identifier.clone()).unwrap_or_default();
+    let act = svc.activate(&check.xml, &[id])?;
+
+    for rule in &m.file_cleanup_rules {
+        if rule.file_match.is_empty() {
+            continue;
+        }
+        if let Some(dir) = dev.find(&rule.path)? {
+            for o in dev.children(&dir.id)?.into_iter().filter(|o| !o.is_folder && updates::matches(&rule.file_match, &o.name)) {
+                dev.delete(&o.id)?;
+            }
+        }
+    }
+    // Old files go first when the new ones only fit without them.
+    let delete_old = |dev: &Device| -> Result<()> {
+        for f in &old {
+            if let Some(o) = dev.find(f)? {
+                dev.delete(&o.id)?;
+            }
+        }
+        Ok(())
+    };
+    let early = need > free;
+    if early {
+        delete_old(dev)?;
+    }
+    for (path, l) in &local {
+        put(dev, path, l, part, progress)?;
+    }
+    if !early {
+        delete_old(dev)?;
+    }
+    for u in &act.unlocks {
+        let gma = updates::base64(&u.gma)?;
+        let (dir, name) = split(&u.file_name);
+        dev.replace_file(dir, name, gma.len() as u64, &mut &gma[..], &mut |_| {})?;
+    }
+    progress(Progress::Installed { part });
     Ok(())
 }

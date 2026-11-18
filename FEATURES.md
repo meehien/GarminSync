@@ -4,7 +4,7 @@ One row per feature, with the issue and branch it came from.
 
 | Feature | State | Issue | Branch |
 |---|---|---|---|
-| Update check against Garmin's update service, part by part | done, tested on a fenix 9 Pro (6.74, 184 parts) | #1 | feat/1-updates-backup-app |
+| Update check against Garmin's update service | done, tested on a fenix 9 Pro (6.74, 184 parts); since #18 the service of Express 7.29 decides what is newer | #1 | feat/1-updates-backup-app |
 | Install of newer parts (MD5 checked download, safe replace on the watch) | done, write path tested on a fenix 9 Pro; no update was pending to install | #1 | feat/1-updates-backup-app |
 | Firmware download without the watch (`fetch`) | done, fenix 9 Pro 6.74 bundle | #1 | feat/1-updates-backup-app |
 | Backup over MTP, full or Garmin system files only, with a manifest of every file's properties | done, fenix 9 Pro | #1 | feat/1-updates-backup-app |
@@ -26,4 +26,5 @@ One row per feature, with the issue and branch it came from.
 | App icon in the spirit of Garmin's delta, settings cog | done | #8 | feat/7-device-content |
 | `GarminSync-cli put FILE DIR`: any file into a folder on the watch, safe replace (e.g. an app's settings into GARMIN/Apps/SETTINGS) | done; put, replace, read back and delete tested on a fenix 9 Pro | #12 | feat/12-put |
 | Garmin's service keys in Settings (garmin-keys.json in GarminSyncData), imported from an installed Garmin Express or typed in; `GarminSync-cli import-keys`, `keys` | done; import checked with Express 7.29.1 | #17 | feat/17-garmin-keys |
+| One Updates tab: software (device-software/v1/updates) and universal maps (update, add, reinstall with activation and unlocks); the CLI `check`/`update` the same | done; check verified live for a fenix 9 Pro (3 Etyp updates, 18 maps to add, 11 installed); no map install run yet | #18 | feat/18-updates-tab |
 | fenix 6 Pro | not tested yet | | |

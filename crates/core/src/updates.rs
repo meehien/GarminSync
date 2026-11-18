@@ -1,192 +1,533 @@
-//! Garmin's software update service, as Garmin Express uses it.
+//! Garmin's update services, as Garmin Express 7.29.1 uses them.
 //!
-//! One POST with the device's GarminDevice.xml returns every part the
-//! service has for that device (e.g. system software, voice packs or fonts).
-//! Each part comes with its version, target path, download URL and MD5. No
-//! account is needed.
+//! Both take the watch's GarminDevice.xml and need no account:
+//! api/device-software/v1/updates lists the software parts (system software,
+//! sub-chip firmware, voice and text packs, map element files etc.), and
+//! api/maps/universal/* lists the maps with their files and unlocks. The
+//! service decides what is newer than the watch, so GarminSync only shows
+//! what it says.
 
 use std::io::{Read, Write};
 
 use anyhow::{Context, Result, bail};
 use md5::{Digest, Md5};
-use prost::Message;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
 
-use crate::device_xml::{DeviceXml, Version};
+use crate::device_xml::DeviceXml;
 
-pub const ENDPOINT: &str =
-    "https://omt.garmin.com/Rce/ProtobufApi/SoftwareUpdateService/GetAllUnitSoftwareUpdates";
+pub const OMT: &str = "https://omt.garmin.com";
 
-/// Express sends its own version; the service has answered for every version
-/// tried so far (6.19 in older clients, 7.29 here).
+/// Express sends its own version and the service checks the client name.
 const CLIENT_VERSION: &str = "7.29.1.0";
 
-#[derive(Clone, PartialEq, Message)]
-pub struct Request {
-    #[prost(message, optional, tag = "1")]
-    pub client: Option<ClientData>,
-    #[prost(string, tag = "2")]
-    pub device_xml: String,
+/// null in a reply reads as the default value.
+fn nd<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
-#[derive(Clone, PartialEq, Message)]
-pub struct ClientData {
-    #[prost(string, tag = "1")]
-    pub client: String,
-    #[prost(string, tag = "2")]
-    pub language: String,
-    #[prost(string, tag = "3")]
-    pub platform: String,
-    #[prost(string, tag = "4")]
-    pub platform_version: String,
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UnitInfo {
+    /// Unknown, LegacyRmu, Gemini, UniversalDetect or Universal.
+    #[serde(deserialize_with = "nd")]
+    pub map_update_type: String,
+    /// Required when the service wants to fix the XML before it is used.
+    #[serde(deserialize_with = "nd")]
+    pub xml_repair: String,
+    #[serde(deserialize_with = "nd")]
+    pub device_model: String,
 }
 
-#[derive(Clone, PartialEq, Message)]
-pub struct Reply {
-    #[prost(message, repeated, tag = "1")]
-    pub updates: Vec<UpdateInfo>,
-    #[prost(string, tag = "2")]
-    pub source: String,
-}
-
-/// Field meanings from the replies seen; 5, 10, 12, 13 and 15 are kept but
-/// not understood yet.
-#[derive(Clone, PartialEq, Message)]
-pub struct UpdateInfo {
-    #[prost(string, repeated, tag = "1")]
-    pub changelog: Vec<String>,
-    #[prost(string, tag = "2")]
-    pub description: String,
-    #[prost(string, tag = "3")]
-    pub license_url: String,
-    /// Target on the device, `\` separated, e.g. `Garmin/RemoteSW\gup3651.gcd`.
-    #[prost(string, tag = "4")]
-    pub update_file: String,
-    #[prost(int64, tag = "5")]
-    pub unknown5: i64,
-    #[prost(message, repeated, tag = "6")]
-    pub files: Vec<FileInfo>,
-    #[prost(string, tag = "8")]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SoftwareUpdate {
     pub part_number: String,
-    #[prost(string, tag = "9")]
+    #[serde(deserialize_with = "nd")]
+    pub product_name: String,
+    #[serde(deserialize_with = "nd")]
+    pub description: String,
+    /// Firmware, UpdateMetadata (the "<part>-META" entries) or Etyp.
+    #[serde(deserialize_with = "nd")]
+    pub data_type: String,
+    #[serde(deserialize_with = "nd")]
     pub version: String,
-    #[prost(int64, tag = "10")]
-    pub unknown10: i64,
-    #[prost(string, tag = "11")]
-    pub language: String,
-    #[prost(int64, tag = "12")]
-    pub unknown12: i64,
-    #[prost(int64, tag = "13")]
-    pub unknown13: i64,
-    /// "Firmware", "UpdateMetadata", "Etyp" (map unlock files).
-    #[prost(string, tag = "14")]
-    pub file_type: String,
-    #[prost(string, tag = "15")]
-    pub unknown15: String,
+    #[serde(deserialize_with = "nd")]
+    pub display_version: String,
+    pub deliverable: Deliverable,
+    pub installation: Installation,
+    #[serde(deserialize_with = "nd")]
+    pub release_notes: Vec<ReleaseNote>,
 }
 
-#[derive(Clone, PartialEq, Message)]
-pub struct FileInfo {
-    #[prost(int64, tag = "1")]
-    pub unknown1: i64,
-    #[prost(string, tag = "2")]
-    pub url: String,
-    #[prost(string, tag = "3")]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Deliverable {
+    #[serde(deserialize_with = "nd")]
+    pub download_url: String,
+    #[serde(deserialize_with = "nd")]
+    pub secure_download_url: String,
+    #[serde(deserialize_with = "nd")]
     pub md5: String,
-    #[prost(int64, tag = "4")]
-    pub size: i64,
+    pub size_in_bytes: u64,
 }
 
-impl UpdateInfo {
-    /// Folder and file name on the device, "/" separated.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Installation {
+    pub is_reinstall: bool,
+    #[serde(deserialize_with = "nd")]
+    pub path: String,
+    #[serde(deserialize_with = "nd")]
+    pub file_name: String,
+    pub order: i32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ReleaseNote {
+    #[serde(deserialize_with = "nd")]
+    pub change_log: Vec<String>,
+}
+
+impl SoftwareUpdate {
+    /// Folder and file name on the watch.
     pub fn target(&self) -> (String, String) {
-        let t = self.update_file.replace('\\', "/");
-        match t.rsplit_once('/') {
-            Some((d, f)) => (d.to_string(), f.to_string()),
-            None => (String::new(), t),
+        (self.installation.path.replace('\\', "/"), self.installation.file_name.clone())
+    }
+
+    pub fn shown_version(&self) -> &str {
+        if self.display_version.is_empty() { &self.version } else { &self.display_version }
+    }
+
+    pub fn remote(&self) -> Remote {
+        let d = &self.deliverable;
+        let url = if d.secure_download_url.is_empty() { &d.download_url } else { &d.secure_download_url };
+        Remote { urls: vec![url.clone()], md5: d.md5.to_ascii_lowercase(), size: d.size_in_bytes }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UniversalMap {
+    pub release: Release,
+    #[serde(deserialize_with = "nd")]
+    pub display_name: String,
+    #[serde(deserialize_with = "nd")]
+    pub files_to_remove: Vec<FileToRemove>,
+    #[serde(deserialize_with = "nd")]
+    pub install_options: Vec<InstallOption>,
+    pub is_reinstall: bool,
+    pub download_hosts: Hosts,
+    /// 0 not installed, 1 installed, 2 partly installed, 3 newer on the watch.
+    pub installation_state: u8,
+    /// Express copies the reply's directoriesToRemove into every map.
+    #[serde(deserialize_with = "nd")]
+    pub file_cleanup_rules: Vec<CleanupRule>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Release {
+    #[serde(deserialize_with = "nd")]
+    pub product_group_code: String,
+    pub major_version: u32,
+    pub minor_version: u32,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FileToRemove {
+    #[serde(deserialize_with = "nd")]
+    pub file_name: String,
+    #[serde(deserialize_with = "nd")]
+    pub part_number: String,
+    pub size_in_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InstallOption {
+    /// Sent back unchanged to activate the map.
+    pub identifier: Value,
+    pub is_preferred: bool,
+    #[serde(deserialize_with = "nd")]
+    pub files: Vec<Content>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Content {
+    #[serde(deserialize_with = "nd")]
+    pub part_number: String,
+    /// Path on the watch's internal storage, e.g. Garmin/gmapbmap.img.
+    #[serde(deserialize_with = "nd")]
+    pub file_name: String,
+    #[serde(deserialize_with = "nd")]
+    pub deliverable_options: Vec<DeliverableOption>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeliverableOption {
+    /// 1 is the file itself (2 manifest, 3 package, 4 and 5 previews).
+    #[serde(rename = "type")]
+    pub kind: u8,
+    /// Relative to a download host, or a full URL.
+    #[serde(deserialize_with = "nd")]
+    pub url: String,
+    /// Base64.
+    #[serde(deserialize_with = "nd")]
+    pub md5: String,
+    pub size_in_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Hosts {
+    #[serde(deserialize_with = "nd")]
+    pub foreground_primary_host: String,
+    #[serde(deserialize_with = "nd")]
+    pub failover_hosts: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CleanupRule {
+    #[serde(deserialize_with = "nd")]
+    pub path: String,
+    /// `*` matches any run of characters, case is ignored.
+    #[serde(deserialize_with = "nd")]
+    pub file_match: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct MapsReply {
+    #[serde(deserialize_with = "nd")]
+    maps: Vec<UniversalMap>,
+    #[serde(deserialize_with = "nd")]
+    directories_to_remove: Vec<CleanupRule>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Activation {
+    #[serde(deserialize_with = "nd")]
+    pub unlocks: Vec<Unlock>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Unlock {
+    /// Path on the watch, e.g. Garmin/xxx.gma.
+    #[serde(deserialize_with = "nd")]
+    pub file_name: String,
+    /// Base64.
+    #[serde(deserialize_with = "nd")]
+    pub gma: String,
+}
+
+impl UniversalMap {
+    /// The option Express installs: the preferred one, else the first.
+    pub fn option(&self) -> Option<&InstallOption> {
+        self.install_options.iter().find(|o| o.is_preferred).or(self.install_options.first())
+    }
+
+    /// The map image's part number: unique per map (several maps share a
+    /// region part number) and the part the watch lists once it has the map.
+    pub fn part(&self) -> String {
+        let id = self.option().map(|o| &o.identifier);
+        id.and_then(|i| i["mapImagePartNumber"].as_str()).unwrap_or(&self.release.product_group_code).to_string()
+    }
+
+    pub fn key(&self) -> String {
+        format!("map:{}", self.part())
+    }
+
+    pub fn version(&self) -> String {
+        format!("{}.{}", self.release.major_version, self.release.minor_version)
+    }
+
+    /// Each file to put on the watch with where to get it.
+    pub fn files(&self) -> Result<Vec<(Content, Remote)>> {
+        let Some(o) = self.option() else { return Ok(vec![]) };
+        let mut out = Vec::new();
+        for c in &o.files {
+            let Some(d) = c.deliverable_options.iter().find(|d| d.kind == 1) else { continue };
+            let urls = if d.url.starts_with("http") {
+                vec![d.url.clone()]
+            } else {
+                let h = &self.download_hosts;
+                std::iter::once(&h.foreground_primary_host)
+                    .chain(&h.failover_hosts)
+                    .filter(|h| !h.is_empty())
+                    .map(|h| format!("{}/{}", h.trim_end_matches('/'), d.url.trim_start_matches('/')))
+                    .collect()
+            };
+            let md5 = hex::encode(base64(&d.md5).with_context(|| format!("MD5 of {}", c.file_name))?);
+            out.push((c.clone(), Remote { urls, md5, size: d.size_in_bytes }));
+        }
+        Ok(out)
+    }
+
+    pub fn size(&self) -> u64 {
+        self.files().map(|f| f.iter().map(|(_, r)| r.size).sum()).unwrap_or(0)
+    }
+}
+
+/// A file to download, from the first URL that works, checked by MD5 (hex).
+#[derive(Debug, Clone)]
+pub struct Remote {
+    pub urls: Vec<String>,
+    pub md5: String,
+    pub size: u64,
+}
+
+/// Decodes standard base64 (as the map service sends MD5s and unlocks).
+pub fn base64(s: &str) -> Result<Vec<u8>> {
+    let val = |c: u8| -> Result<u32> {
+        Ok(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => bail!("not base64: {:?}", c as char),
+        } as u32)
+    };
+    let s: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=').collect();
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    for chunk in s.chunks(4) {
+        let mut n = 0u32;
+        for (i, &c) in chunk.iter().enumerate() {
+            n |= val(c)? << (18 - 6 * i);
+        }
+        let bytes = n.to_be_bytes();
+        out.extend_from_slice(&bytes[1..chunk.len()]);
+    }
+    Ok(out)
+}
+
+/// The update services with the headers Express sends.
+pub struct Service {
+    session: String,
+    locale: String,
+}
+
+impl Service {
+    /// `locale` as Express sends it, e.g. en-GB.
+    pub fn new(locale: &str) -> Service {
+        // Express sends a new GUID per run; any unique value does.
+        let mut h = Md5::new();
+        h.update(format!("{:?}{}", std::time::SystemTime::now(), std::process::id()));
+        let g = hex::encode(h.finalize());
+        let session = format!("{}-{}-{}-{}-{}", &g[..8], &g[8..12], &g[12..16], &g[16..20], &g[20..]);
+        Service { session, locale: locale.replace('_', "-") }
+    }
+
+    fn headers<B>(&self, r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        r.header("Garmin-Client-Name", "express")
+            .header("Garmin-Client-Version", CLIENT_VERSION)
+            .header("Garmin-Client-Platform", "WINDOWS")
+            .header("Garmin-Client-Platform-Version", "10.0")
+            .header("Garmin-Client-LocaleCode", &self.locale)
+            .header("Garmin-Client-SessionId", &self.session)
+            .header("Accept-Language", &self.locale)
+            .header("Accept", "application/json")
+    }
+
+    fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
+        let mut r = self
+            .headers(ureq::post(format!("{OMT}{path}")))
+            .header("Content-Type", "application/json")
+            .send(&serde_json::to_vec(body)?[..])
+            .with_context(|| path.to_string())?;
+        let b = r.body_mut().with_config().limit(64 << 20).read_to_vec()?;
+        serde_json::from_slice(&b).with_context(|| format!("{path}: reply"))
+    }
+
+    pub fn unit_info(&self, x: &DeviceXml) -> Result<UnitInfo> {
+        let path = format!("/api/unit-info/manufacturers/Taiwan/unitids/{}?primaryFirmwarePartNumber={}", x.unit_id, x.part_number);
+        let mut r = self.headers(ureq::get(format!("{OMT}{path}"))).call().context("unit info")?;
+        serde_json::from_slice(&r.body_mut().read_to_vec()?).context("unit info: reply")
+    }
+
+    /// The XML as the service wants it (unchanged for most watches).
+    pub fn repair(&self, x: &DeviceXml) -> Result<DeviceXml> {
+        let r: Value = self.post("/Devices/xHaas/RepairDeviceXml", &json!({ "content": x.raw }))?;
+        let fixed = r["content"].as_str().or(r["Content"].as_str()).context("repaired XML missing")?;
+        DeviceXml::parse(fixed)
+    }
+
+    /// Every software part for the watch: the newer ones and, with their
+    /// is_reinstall flag set, the ones it has already.
+    pub fn software(&self, x: &DeviceXml) -> Result<Vec<SoftwareUpdate>> {
+        let body = json!({ "garminDeviceXml": x.raw, "isUserInteractive": false, "clientInfo": {} });
+        let r: Value = self.post("/api/device-software/v1/updates?filter=all", &body)?;
+        Ok(serde_json::from_value(r["updates"].clone()).context("software updates")?)
+    }
+
+    /// Maps from api/maps/universal/update (`reinstall` false: updates and
+    /// maps not on the watch) or /reinstall (the installed maps).
+    pub fn maps(&self, x: &DeviceXml, reinstall: bool) -> Result<Vec<UniversalMap>> {
+        let path = if reinstall { "/api/maps/universal/reinstall" } else { "/api/maps/universal/update" };
+        let body = json!({ "garminDeviceXml": x.raw, "options": { "groupingMode": 2, "extractionMode": 2 } });
+        let mut r: MapsReply = self.post(path, &body)?;
+        for m in &mut r.maps {
+            m.file_cleanup_rules.extend(r.directories_to_remove.iter().cloned());
+        }
+        Ok(r.maps)
+    }
+
+    /// Activates maps for this watch and returns their unlock files.
+    pub fn activate(&self, x: &DeviceXml, identifiers: &[Value]) -> Result<Activation> {
+        self.post("/api/maps/universal/activate", &json!({ "garminDeviceXml": x.raw, "installedMaps": identifiers }))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Action {
+    /// The service has a newer version than the watch.
+    Update,
+    /// Not on the watch; can be installed (maps).
+    Available,
+    /// On the watch and current; can be installed again.
+    Reinstall,
+}
+
+/// One line of the update list: a software part (with its metadata entry)
+/// or a map.
+#[derive(Debug, Clone, Serialize)]
+pub struct Offer {
+    pub key: String,
+    pub map: bool,
+    pub name: String,
+    pub part: String,
+    pub installed: Option<String>,
+    pub offered: String,
+    pub action: Action,
+    pub size: u64,
+    pub target: String,
+    pub notes: Vec<String>,
+}
+
+/// What the services offer a watch.
+pub struct Check {
+    /// The XML the services were asked with (repaired if the service wants it).
+    pub xml: DeviceXml,
+    pub map_type: String,
+    pub software: Vec<SoftwareUpdate>,
+    pub maps: Vec<UniversalMap>,
+    pub map_reinstalls: Vec<UniversalMap>,
+}
+
+impl Check {
+    /// Whether the watch takes its maps from the universal map service
+    /// (Express: Universal, or UniversalDetect with optional maps).
+    pub fn universal_maps(map_type: &str, x: &DeviceXml) -> bool {
+        map_type == "Universal" || (map_type == "UniversalDetect" && x.raw.contains("<Name>PreProgrammedNamedMaps</Name>"))
+    }
+
+    pub fn run(svc: &Service, x: &DeviceXml) -> Result<Check> {
+        let info = svc.unit_info(x)?;
+        // Express keeps the XML as it is when the repair fails.
+        let xml = if info.xml_repair == "Required" { svc.repair(x).unwrap_or_else(|_| x.clone()) } else { x.clone() };
+        let software = svc.software(&xml)?;
+        let (maps, map_reinstalls) = if Self::universal_maps(&info.map_update_type, &xml) {
+            (svc.maps(&xml, false)?, svc.maps(&xml, true)?)
+        } else {
+            (vec![], vec![])
+        };
+        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls })
+    }
+
+    /// The metadata entry that goes with a software part.
+    pub fn meta_of(&self, part: &str) -> Option<&SoftwareUpdate> {
+        self.software.iter().find(|u| u.part_number == format!("{part}-META"))
+    }
+
+    pub fn offers(&self) -> Vec<Offer> {
+        let mut out: Vec<Offer> = self
+            .software
+            .iter()
+            .filter(|u| u.data_type != "UpdateMetadata")
+            .map(|u| {
+                let (d, f) = u.target();
+                let size = u.deliverable.size_in_bytes + self.meta_of(&u.part_number).map_or(0, |m| m.deliverable.size_in_bytes);
+                Offer {
+                    key: u.part_number.clone(),
+                    map: false,
+                    // The description often holds Garmin's internal notes, so only the
+                    // product name is shown; for map element files (Etyp) that is just
+                    // the type, so the file name goes with it.
+                    name: if u.product_name == u.data_type { format!("{} {}", u.product_name, u.installation.file_name) } else { u.product_name.clone() },
+                    part: u.part_number.clone(),
+                    installed: self.xml.part(&u.part_number).and_then(|p| p.version.as_ref().map(|v| v.to_string())),
+                    offered: u.shown_version().to_string(),
+                    action: if u.installation.is_reinstall { Action::Reinstall } else { Action::Update },
+                    size,
+                    target: if d.is_empty() { f } else { format!("{d}/{f}") },
+                    notes: u.release_notes.iter().flat_map(|n| n.change_log.clone()).collect(),
+                }
+            })
+            .collect();
+        let map_offer = |m: &UniversalMap, action: Action| Offer {
+            key: m.key(),
+            map: true,
+            name: m.display_name.clone(),
+            part: m.part(),
+            installed: self.xml.part(&m.part()).and_then(|p| p.version.as_ref().map(|v| v.to_string())),
+            offered: m.version(),
+            action,
+            size: m.size(),
+            target: m.files().map(|f| f.iter().map(|(c, _)| c.file_name.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+            notes: vec![],
+        };
+        for m in &self.maps {
+            match (m.installation_state, m.is_reinstall) {
+                (1 | 2, false) => out.push(map_offer(m, Action::Update)),
+                (0, _) => out.push(map_offer(m, Action::Available)),
+                _ => {}
+            }
+        }
+        for m in self.map_reinstalls.iter().filter(|m| m.installation_state != 0) {
+            if !out.iter().any(|o| o.key == m.key()) {
+                out.push(map_offer(m, Action::Reinstall));
+            }
+        }
+        out
+    }
+
+    /// The map behind an offer key: the update or new map, else the reinstall.
+    pub fn map(&self, key: &str) -> Option<&UniversalMap> {
+        self.maps
+            .iter()
+            .filter(|m| !(m.installation_state == 1 && m.is_reinstall) && m.installation_state != 3)
+            .chain(self.map_reinstalls.iter())
+            .find(|m| m.key() == key)
+    }
+}
+
+/// Downloads one file to `w` from the first URL that answers, checking size
+/// and MD5. `salt` adds the garmindlm token the map hosts want.
+pub fn download(file: &Remote, salt: &str, w: &mut dyn Write, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
+    let mut last = None;
+    let mut resp = None;
+    for u in &file.urls {
+        let url = if salt.is_empty() { u.clone() } else { crate::keys::tokenize_url(u, salt, now()) };
+        match ureq::get(&url).call() {
+            Ok(r) => {
+                resp = Some(r);
+                break;
+            }
+            Err(e) => last = Some(anyhow::Error::from(e).context(u.clone())),
         }
     }
-}
-
-pub fn encode_request(dev: &DeviceXml, language: &str) -> Vec<u8> {
-    Request {
-        client: Some(ClientData {
-            client: "express".into(),
-            language: language.into(),
-            platform: "Windows".into(),
-            platform_version: "10.0".into(),
-        }),
-        device_xml: dev.raw.clone(),
-    }
-    .encode_to_vec()
-}
-
-pub fn query(dev: &DeviceXml, language: &str) -> Result<Reply> {
-    let body = encode_request(dev, language);
-    let mut resp = ureq::post(ENDPOINT)
-        .header("User-Agent", &format!("Garmin Express Win - {CLIENT_VERSION}"))
-        .header("Garmin-Client-Name", "Express")
-        .header("X-garmin-client-id", "EXPRESS")
-        .header("Content-Type", "application/octet-stream")
-        .send(&body[..])
-        .context("update service")?;
-    let bytes = resp.body_mut().read_to_vec()?;
-    Reply::decode(&bytes[..]).context("update service reply")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// The service has a newer version than the device.
-    Update,
-    /// The device lists no such part.
-    NotInstalled,
-    /// Same version, or the device has a newer one.
-    Current,
-}
-
-#[derive(Debug, Clone)]
-pub struct PlanItem {
-    pub update: UpdateInfo,
-    pub installed: Option<Version>,
-    pub offered: Option<Version>,
-    pub action: Action,
-}
-
-/// What the service offers, compared part by part with the device.
-/// Metadata entries ("<part>-META") follow their part; map unlock files
-/// (Etyp) belong to map updates and are left out here.
-pub fn plan(dev: &DeviceXml, reply: &Reply) -> Vec<PlanItem> {
-    let mut items: Vec<PlanItem> = reply
-        .updates
-        .iter()
-        .filter(|u| u.file_type == "Firmware")
-        .map(|u| {
-            let installed = dev.part(&u.part_number).and_then(|p| p.version.clone());
-            let offered = Version::parse(&u.version);
-            let action = match (&installed, &offered) {
-                (None, _) if dev.part(&u.part_number).is_none() => Action::NotInstalled,
-                (Some(i), Some(o)) if o > i => Action::Update,
-                _ => Action::Current,
-            };
-            PlanItem { update: u.clone(), installed, offered, action }
-        })
-        .collect();
-    let metas: Vec<PlanItem> = reply
-        .updates
-        .iter()
-        .filter(|u| u.file_type == "UpdateMetadata")
-        .filter_map(|u| {
-            let base = u.part_number.strip_suffix("-META")?;
-            let owner = items.iter().find(|i| i.update.part_number == base)?;
-            Some(PlanItem { update: u.clone(), installed: None, offered: Version::parse(&u.version), action: owner.action })
-        })
-        .collect();
-    items.extend(metas);
-    items
-}
-
-/// Downloads one file to `w`, checking size and MD5.
-pub fn download(file: &FileInfo, w: &mut dyn Write, progress: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    let mut resp = ureq::get(&file.url).call().with_context(|| file.url.clone())?;
+    let Some(mut resp) = resp else {
+        return Err(last.unwrap_or_else(|| anyhow::anyhow!("no URL for the file")));
+    };
     let mut r = resp.body_mut().with_config().limit(u64::MAX).reader();
     let mut h = Md5::new();
     let mut buf = vec![0u8; 256 * 1024];
@@ -199,56 +540,118 @@ pub fn download(file: &FileInfo, w: &mut dyn Write, progress: &mut dyn FnMut(u64
         h.update(&buf[..n]);
         w.write_all(&buf[..n])?;
         total += n as u64;
-        progress(total, file.size as u64);
+        progress(total, file.size);
     }
-    if total != file.size as u64 {
-        bail!("{}: got {total} bytes, expected {}", file.url, file.size);
+    let name = file.urls.first().map(String::as_str).unwrap_or("");
+    if total != file.size {
+        bail!("{name}: got {total} bytes, expected {}", file.size);
     }
     let got = hex::encode(h.finalize());
     if !got.eq_ignore_ascii_case(&file.md5) {
-        bail!("{}: MD5 {got}, expected {}", file.url, file.md5);
+        bail!("{name}: MD5 {got}, expected {}", file.md5);
     }
     Ok(())
+}
+
+/// Whether `name` matches a cleanup rule's pattern: `*` is any run of
+/// characters, case is ignored.
+pub fn matches(pattern: &str, name: &str) -> bool {
+    let (p, n) = (pattern.to_ascii_lowercase(), name.to_ascii_lowercase());
+    let parts: Vec<&str> = p.split('*').collect();
+    if parts.len() == 1 {
+        return p == n;
+    }
+    let (first, last) = (parts[0], parts[parts.len() - 1]);
+    if !n.starts_with(first) || !n[first.len()..].ends_with(last) || n.len() < first.len() + last.len() {
+        return false;
+    }
+    let mut rest = &n[first.len()..n.len() - last.len()];
+    for mid in &parts[1..parts.len() - 1] {
+        match rest.find(mid) {
+            Some(i) => rest = &rest[i + mid.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn upd(part: &str, ver: &str, kind: &str) -> UpdateInfo {
-        UpdateInfo { part_number: part.into(), version: ver.into(), file_type: kind.into(),
-            update_file: "Garmin/RemoteSW\\x.gcd".into(), ..Default::default() }
+    const XML: &str = r#"<Device xmlns="http://www.garmin.com/xmlschemas/GarminDevice/v2"><Model><PartNumber>006-B9999-00</PartNumber></Model>
+        <Id>1</Id><MassStorageMode><DataType><Name>PreProgrammedNamedMaps</Name></DataType>
+        <UpdateFile><PartNumber>006-A</PartNumber><Version><Major>6</Major><Minor>74</Minor></Version></UpdateFile>
+        </MassStorageMode></Device>"#;
+
+    fn sw(part: &str, kind: &str, reinstall: bool) -> SoftwareUpdate {
+        serde_json::from_value(json!({
+            "partNumber": part, "productName": "P", "description": null, "dataType": kind, "version": "6.80",
+            "displayVersion": "6.80", "deliverable": { "secureDownloadUrl": "https://x/y", "md5": "AB", "sizeInBytes": 10 },
+            "installation": { "isReinstall": reinstall, "path": "Garmin", "fileName": "GUPDATE.GSP", "order": 100 },
+            "releaseNotes": null }))
+        .unwrap()
+    }
+
+    fn map(region: &str, state: u8, reinstall: bool) -> UniversalMap {
+        serde_json::from_value(json!({
+            "release": { "productGroupCode": "X", "majorVersion": 9, "minorVersion": 10 }, "displayName": region,
+            "isReinstall": reinstall, "installationState": state,
+            "downloadHosts": { "foregroundPrimaryHost": "https://a/", "failoverHosts": ["http://a/"] },
+            "installOptions": [{ "identifier": { "regionPartNumber": "REC-1", "mapImagePartNumber": region }, "isPreferred": true, "files": [
+                { "partNumber": "006-F", "fileName": "Garmin/m.img", "deliverableOptions": [
+                    { "type": 4, "url": "p.png", "md5": "", "sizeInBytes": 1 },
+                    { "type": 1, "url": "rmu/m.img", "md5": "1ycfcokOgTWhTaQIoLP2bQ==", "sizeInBytes": 7 }] },
+                { "partNumber": "006-S", "fileName": "Garmin/SID/s.sid", "deliverableOptions": [
+                    { "type": 1, "url": "https://d/s.sid", "md5": "BiZOEz+CrzUPOZWTeLJBPg==", "sizeInBytes": 3 }] }] }] }))
+        .unwrap()
     }
 
     #[test]
-    fn plans_by_part_version() {
-        let dev = DeviceXml::parse(r#"<Device xmlns="http://www.garmin.com/xmlschemas/GarminDevice/v2">
-            <Model><PartNumber>006-B9999-00</PartNumber></Model><MassStorageMode>
-            <UpdateFile><PartNumber>006-A</PartNumber><Version><Major>6</Major><Minor>74</Minor></Version></UpdateFile>
-            <UpdateFile><PartNumber>006-B</PartNumber><Version><Major>3</Major><Minor>2</Minor></Version></UpdateFile>
-            </MassStorageMode></Device>"#).unwrap();
-        let reply = Reply { source: "live".into(), updates: vec![
-            upd("006-A", "6.80", "Firmware"),
-            upd("006-A-META", "6.80", "UpdateMetadata"),
-            upd("006-B", "3.01", "Firmware"),
-            upd("006-C", "1.00", "Firmware"),
-            upd("006-D", "2.70", "Etyp"),
-        ]};
-        let p = plan(&dev, &reply);
-        let act = |n: &str| p.iter().find(|i| i.update.part_number == n).map(|i| i.action);
+    fn cleanup_patterns() {
+        assert!(matches("*.img", "GMAP3D.IMG"));
+        assert!(matches("gmap*3d*.img", "gmapprm3d_x.img"));
+        assert!(!matches("gmap*.img", "gmap.gma"));
+        assert!(matches("a.sid", "A.SID"));
+        assert!(!matches("ab*ba", "aba"));
+    }
+
+    #[test]
+    fn decodes_base64() {
+        assert_eq!(hex::encode(base64("1ycfcokOgTWhTaQIoLP2bQ==").unwrap()), "d7271f72890e8135a14da408a0b3f66d");
+        assert_eq!(base64("TWE=").unwrap(), b"Ma");
+        assert!(base64("a!").is_err());
+    }
+
+    #[test]
+    fn offers_updates_new_maps_and_reinstalls() {
+        let check = Check {
+            xml: DeviceXml::parse(XML).unwrap(),
+            map_type: "UniversalDetect".into(),
+            software: vec![sw("006-A", "Firmware", false), sw("006-A-META", "UpdateMetadata", false), sw("006-B", "Firmware", true)],
+            maps: vec![map("006-U", 1, false), map("006-N", 0, false), map("006-R", 1, true), map("006-W", 3, false)],
+            map_reinstalls: vec![map("006-R", 1, true), map("006-U", 1, true)],
+        };
+        assert!(Check::universal_maps("UniversalDetect", &check.xml));
+        let o = check.offers();
+        let act = |k: &str| o.iter().find(|o| o.key == k).map(|o| o.action);
         assert_eq!(act("006-A"), Some(Action::Update));
-        assert_eq!(act("006-A-META"), Some(Action::Update));
-        assert_eq!(act("006-B"), Some(Action::Current)); // device 3.02 is newer than 3.01
-        assert_eq!(act("006-C"), Some(Action::NotInstalled));
-        assert_eq!(act("006-D"), None);
-        assert_eq!(p[0].update.target(), ("Garmin/RemoteSW".into(), "x.gcd".into()));
-    }
-
-    #[test]
-    fn request_round_trips() {
-        let dev = DeviceXml::parse(r#"<Device xmlns="http://www.garmin.com/xmlschemas/GarminDevice/v2"><Model><PartNumber>006-B1-00</PartNumber></Model></Device>"#).unwrap();
-        let r = Request::decode(&encode_request(&dev, "en_GB")[..]).unwrap();
-        assert_eq!(r.client.unwrap().language, "en_GB");
-        assert!(r.device_xml.contains("006-B1-00"));
+        assert_eq!(act("006-A-META"), None);
+        assert_eq!(act("006-B"), Some(Action::Reinstall));
+        assert_eq!(act("map:006-U"), Some(Action::Update));
+        assert_eq!(act("map:006-N"), Some(Action::Available));
+        assert_eq!(act("map:006-R"), Some(Action::Reinstall));
+        assert_eq!(act("map:006-W"), None);
+        let a = o.iter().find(|o| o.key == "006-A").unwrap();
+        assert_eq!((a.installed.as_deref(), a.size, a.target.as_str()), (Some("6.74"), 20, "Garmin/GUPDATE.GSP"));
+        let files = check.map("map:006-U").unwrap().files().unwrap();
+        assert_eq!(files[0].1.urls, ["https://a/rmu/m.img", "http://a/rmu/m.img"]);
+        assert_eq!(files[0].1.md5, "d7271f72890e8135a14da408a0b3f66d");
+        assert_eq!(files[1].1.urls, ["https://d/s.sid"]);
+        assert!(check.map("map:006-R").unwrap().is_reinstall);
     }
 }

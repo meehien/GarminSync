@@ -24,6 +24,7 @@ const srv = http.createServer((q, r) => {
 const views = [
   ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
   ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
+  ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show maps to add"); await p.waitForSelector("text=TopoActive Japan"); }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
   ["music", async (p) => { await p.click("nav >> text=Music"); await p.waitForSelector("text=Running Mix"); }],
   ["maps", async (p) => { await p.click("nav >> text=Maps"); await p.waitForSelector("text=OSM Wales"); }],
@@ -46,7 +47,8 @@ srv.listen(0, "127.0.0.1", async () => {
     if (garminMode) await p.addInitScript(() => { window.GARMIN_MODE = 1; });
     await p.goto(url);
     await p.waitForSelector(".devices .dev");
-    if (setup) await setup(p);
+    // A step that fails still gets its screenshot and the page's errors.
+    if (setup) await setup(p).catch((e) => errs.push(e.message.split("\n")[0]));
     await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await p.screenshot({ path: path.join(out, name + ".png") });
     console.log(name, errs.length ? "ERRORS: " + errs.join(" | ") : "ok");
