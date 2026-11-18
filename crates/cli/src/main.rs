@@ -334,7 +334,7 @@ fn run(cmd: Cmd) -> Result<()> {
             let x = read_xml(&dev)?;
             let w = ciq::Watch { part_number: &x.part_number, description: &x.description };
             println!("{} ({})", x.description, x.part_number);
-            let scan = ciq::scan(&folders, &w);
+            let scan = ciq::scan(&folders, &w, &ciq::devices(true));
             for f in &scan.found {
                 println!("{:?}\t{}\t{}\t{}", f.fit, f.name, f.built_for, f.path.display());
             }
@@ -348,7 +348,7 @@ fn run(cmd: Cmd) -> Result<()> {
             let x = read_xml(&dev)?;
             let w = ciq::Watch { part_number: &x.part_number, description: &x.description };
             let dir = file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-            let f = ciq::scan(&[dir], &w).found.into_iter().find(|f| f.path == file).ok_or_else(|| anyhow::anyhow!("{} is not a .prg or .iq", file.display()))?;
+            let f = ciq::scan(&[dir], &w, &ciq::devices(false)).found.into_iter().find(|f| f.path == file).ok_or_else(|| anyhow::anyhow!("{} is not a .prg or .iq", file.display()))?;
             let (name, bytes) = ciq::payload(&f, &x.part_number)?;
             dev.replace_file("GARMIN/Apps", &name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
             println!("GARMIN/Apps/{name} ({} bytes, {:?}); disconnect the watch to install it", bytes.len(), f.fit);

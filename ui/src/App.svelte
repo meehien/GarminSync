@@ -69,7 +69,7 @@
   let newMaps = $derived(upd ? upd.offers.filter((o) => o.action === "Available") : []);
   let reinstalls = $derived(upd ? upd.offers.filter((o) => o.action === "Reinstall").sort((a, b) => b.map - a.map) : []);
   let downloadSize = $derived(updatesOnly.reduce((a, o) => a + o.size, 0));
-  let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact" || f.fit === "probable") : []);
+  let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact") : []);
   let shownApps = $derived(apps ? apps.found : []);
   let tracks = $derived(music ? music.tracks : []);
   let musicSize = $derived(music ? music.tracks.reduce((a, t) => a + t.size, 0) : 0);
@@ -900,15 +900,15 @@
               <div class="list">
                 {#each shownApps as f (f.path)}
                   <div class="row">
-                    <span class:accent={f.fit === "exact" || f.fit === "probable"}><Icon name={f.app_type === "watchface" ? "watch" : "apps"} size={18} /></span>
+                    <span class:accent={f.fit === "exact"}><Icon name={f.app_type === "watchface" ? "watch" : "apps"} size={18} /></span>
                     <div class="grow">
                       <div class="t">{f.name}</div>
                       <div class="s">{[f.app_type, "." + f.kind, fmtSize(f.size), f.modified ? `${fmtDay(f.modified)} ${fmtTime(f.modified)}` : ""].filter(Boolean).join(" · ")}</div>
                       <div class="chips">
-                        {#if f.fit === "exact"}<span class="chip ok">built for this watch</span>
-                        {:else if f.fit === "probable"}<span class="chip ok">probably for this watch ({f.built_for})</span>
+                        {#if f.fit === "exact"}<span class="chip ok">built for this watch ({f.built_for})</span>
                         {:else if f.fit === "other"}<span class="chip warn">built for {f.built_for}</span>
-                        {:else}<span class="chip">{f.built_for}</span>{/if}
+                        {:else if f.built_for === "no device in its name"}<span class="chip">no device in its name</span>
+                        {:else}<span class="chip" title="Neither the Connect IQ SDK on this PC nor Garmin's device list knows this device id">built for {f.built_for}, a device GarminSync can not name</span>{/if}
                       </div>
                     </div>
                     {#if installedState(f) === "installed"}
@@ -920,7 +920,7 @@
                     {:else if f.kind === "iq" && f.fit !== "exact"}
                       <button class="btn" disabled>No build</button>
                     {:else}
-                      <button class="btn" class:primary={f.fit === "exact" || f.fit === "probable"} disabled={!!busy} onclick={() => installApp(f)}>{f.fit === "other" || f.fit === "unknown" ? "Install anyway" : "Install"}</button>
+                      <button class="btn" class:primary={f.fit === "exact"} disabled={!!busy} onclick={() => installApp(f)}>{f.fit === "other" || f.fit === "unknown" ? "Install anyway" : "Install"}</button>
                     {/if}
                   </div>
                 {/each}

@@ -654,7 +654,12 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
         let x = read_xml(&dev, &id)?;
-        let ciq::Scan { found, stopped } = ciq::scan(&folders, &ciq::Watch { part_number: &x.part_number, description: &x.description });
+        let watch = ciq::Watch { part_number: &x.part_number, description: &x.description };
+        let mut scan = ciq::scan(&folders, &watch, &ciq::devices(false));
+        if ciq::has_unknown_ids(&scan) {
+            scan = ciq::scan(&folders, &watch, &ciq::devices(true));
+        }
+        let ciq::Scan { found, stopped } = scan;
         let mut prg_files = Vec::new();
         if let Some(a) = dev.find("GARMIN/Apps").map_err(err)? {
             for o in dev.children(&a.id).map_err(err)? {
@@ -683,7 +688,7 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
         let dev = mtp::Device::open(&id, true).map_err(err)?;
         let x = read_xml(&dev, &id)?;
         let watch = ciq::Watch { part_number: &x.part_number, description: &x.description };
-        let f = ciq::scan(&folders, &watch)
+        let f = ciq::scan(&folders, &watch, &ciq::devices(false))
             .found
             .into_iter()
             .find(|f| f.path == PathBuf::from(&path))

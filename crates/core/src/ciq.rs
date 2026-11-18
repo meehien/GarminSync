@@ -1,12 +1,12 @@
 //! Connect IQ apps (watch faces, apps, data fields, widgets) found in folders
 //! on the PC, and which of them fit a given watch.
 //!
-//! A .prg is one build for one device and carries no device id, so a lone
-//! .prg is matched through the Connect IQ SDK's device files when they are on
-//! the PC (exact, by part number), else through the device id in its file
-//! name, which is how the SDK names its builds (probable). An .iq package is
-//! a 7-Zip archive whose manifest.xml lists every build by part number, so it
-//! matches exactly.
+//! A .prg is one build for one device and carries no device id; the device
+//! id is in its file name, which is how the SDK names its builds. The id is
+//! looked up in a table of Connect IQ devices (Devices) to get its part
+//! numbers, which are compared with the watch's. An .iq package is a 7-Zip
+//! archive whose manifest.xml lists every build by part number, so it needs
+//! no table.
 
 use std::path::{Path, PathBuf};
 
@@ -19,12 +19,123 @@ use serde::{Deserialize, Serialize};
 pub enum Fit {
     /// Built for this watch's part number.
     Exact,
-    /// The file name carries a device id that matches the watch's name.
-    Probable,
     /// Built for another device.
     Other,
-    /// Nothing says which device it is for.
+    /// Nothing says which device it is for, or its device id is not known.
     Unknown,
+}
+
+/// The Connect IQ store's public list of devices, with the part number and
+/// the name of each. Its urlName is the Connect IQ device id for most
+/// devices (fenix9prosolar47mm, venu3, fenix7pro), but not for all (the
+/// fenix 6 Pro is fenix6p there and fenix6pro in the SDK), so an id it does
+/// not have stays unknown.
+pub const STORE_DEVICES: &str = "https://apps.garmin.com/api/appsLibraryExternalServices/api/asw/deviceTypes";
+
+/// One Connect IQ device: its id, part numbers and name.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeviceType {
+    pub id: String,
+    pub part_numbers: Vec<String>,
+    pub name: String,
+}
+
+/// Connect IQ device ids with their part numbers and names, from the SDK's
+/// device files on the PC (exact ids) and from the store's list.
+#[derive(Debug, Clone, Default)]
+pub struct Devices {
+    pub list: Vec<DeviceType>,
+}
+
+/// A device id as compared: lower case letters and digits only.
+fn id_key(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+impl Devices {
+    /// From the SDK's device files (Devices/<id>/compiler.json).
+    pub fn from_sdk() -> Devices {
+        let mut list = Vec::new();
+        for base in sdk_dirs() {
+            let Ok(rd) = std::fs::read_dir(base.join("Devices")) else { continue };
+            for e in rd.flatten() {
+                let Ok(raw) = std::fs::read(e.path().join("compiler.json")) else { continue };
+                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) else { continue };
+                let Some(id) = v["deviceId"].as_str() else { continue };
+                let part_numbers = v["partNumbers"].as_array().into_iter().flatten().filter_map(|p| p["number"].as_str().map(String::from)).collect();
+                list.push(DeviceType { id: id_key(id), part_numbers, name: v["displayName"].as_str().unwrap_or(id).to_string() });
+            }
+        }
+        Devices { list }
+    }
+
+    /// From the store's list (STORE_DEVICES) as downloaded.
+    pub fn from_store(json: &[u8]) -> Result<Devices> {
+        let v: Vec<serde_json::Value> = serde_json::from_slice(json).context("Connect IQ device list")?;
+        Ok(Devices {
+            list: v
+                .iter()
+                .filter_map(|d| {
+                    Some(DeviceType {
+                        id: id_key(d["urlName"].as_str()?),
+                        part_numbers: vec![d["partNumber"].as_str()?.to_string()],
+                        name: d["name"].as_str().unwrap_or("").to_string(),
+                    })
+                })
+                .collect(),
+        })
+    }
+
+    /// Both lists; for an id in both, the SDK's entry wins.
+    pub fn merged(mut self, other: Devices) -> Devices {
+        for d in other.list {
+            if !self.list.iter().any(|e| e.id == d.id) {
+                self.list.push(d);
+            }
+        }
+        self
+    }
+
+    pub fn get(&self, id: &str) -> Option<&DeviceType> {
+        let k = id_key(id);
+        self.list.iter().find(|d| d.id == k)
+    }
+
+    /// The name of the device with this part number.
+    pub fn name_of(&self, part_number: &str) -> Option<&str> {
+        self.list.iter().find(|d| d.part_numbers.iter().any(|p| p == part_number)).map(|d| d.name.as_str())
+    }
+}
+
+/// The device table: the SDK's files, and the store's list as kept in
+/// GarminSyncData/ciq-devices.json. The list is downloaded when there is no
+/// copy, and again with `refresh` (for a device id the copy does not have)
+/// when the copy is more than a day old, as Garmin adds devices.
+pub fn devices(refresh: bool) -> Devices {
+    let file = crate::paths::data_dir().ok().map(|d| d.join("ciq-devices.json"));
+    let age = file.as_ref().and_then(|f| std::fs::metadata(f).ok()?.modified().ok()?.elapsed().ok());
+    let mut raw = file.as_ref().and_then(|f| std::fs::read(f).ok());
+    if raw.is_none() || (refresh && age.is_none_or(|a| a.as_secs() > 86_400)) {
+        if let Ok(b) = fetch_store_devices() {
+            if let Some(f) = &file {
+                let _ = std::fs::write(f, &b);
+            }
+            raw = Some(b);
+        }
+    }
+    let store = raw.and_then(|b| Devices::from_store(&b).ok()).unwrap_or_default();
+    Devices::from_sdk().merged(store)
+}
+
+/// Whether a scan found builds for device ids the table does not know.
+pub fn has_unknown_ids(s: &Scan) -> bool {
+    s.found.iter().any(|f| f.kind == "prg" && f.fit == Fit::Unknown && f.built_for != "no device in its name")
+}
+
+/// Downloads the store's device list (no account needed).
+pub fn fetch_store_devices() -> Result<Vec<u8>> {
+    let mut r = ureq::get(STORE_DEVICES).header("Accept", "application/json").call().context("Connect IQ device list")?;
+    Ok(r.body_mut().with_config().limit(16 << 20).read_to_vec()?)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -90,32 +201,6 @@ pub struct Watch<'a> {
     pub description: &'a str,
 }
 
-/// Lower case letters and digits only, without "inreach" (the SDK's device ids
-/// leave it out): "fenix 9 Pro - inReach, Solar, 47mm" -> "fenix9prosolar47mm".
-pub fn normalise(s: &str) -> String {
-    s.to_lowercase().replace("inreach", "").chars().filter(|c| c.is_ascii_alphanumeric()).collect()
-}
-
-/// Device ids of the Connect IQ SDK's device files that list this part number.
-/// The SDK Manager keeps them in %APPDATA%\Garmin\ConnectIQ\Devices on Windows.
-pub fn sdk_device_ids(part_number: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for base in sdk_dirs() {
-        let Ok(rd) = std::fs::read_dir(base.join("Devices")) else { continue };
-        for e in rd.flatten() {
-            let Ok(raw) = std::fs::read(e.path().join("compiler.json")) else { continue };
-            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&raw) else { continue };
-            let parts = v["partNumbers"].as_array().cloned().unwrap_or_default();
-            if parts.iter().any(|p| p["number"].as_str() == Some(part_number)) {
-                if let Some(id) = v["deviceId"].as_str() {
-                    out.push(id.to_string());
-                }
-            }
-        }
-    }
-    out
-}
-
 fn sdk_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Some(a) = std::env::var_os("APPDATA") {
@@ -133,21 +218,14 @@ fn name_device_id(stem: &str) -> Option<&str> {
     stem.rsplit_once('-').map(|(_, d)| d).filter(|d| d.len() >= 4 && d.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-fn prg_fit(stem: &str, watch: &Watch, sdk_ids: &[String]) -> (Fit, String) {
-    let Some(dev) = name_device_id(stem) else { return (Fit::Unknown, "no device in its name".into()) };
-    let dev_l = dev.to_lowercase();
-    if sdk_ids.iter().any(|i| i.eq_ignore_ascii_case(&dev_l)) {
-        return (Fit::Exact, dev.into());
-    }
-    if !sdk_ids.is_empty() {
-        return (Fit::Other, dev.into());
-    }
-    // A device id is a prefix of the watch's normalised name, e.g. fenix6pro
-    // for "fenix 6 Pro Solar", and the longest such id is the model.
-    if normalise(watch.description).starts_with(&dev_l) {
-        (Fit::Probable, dev.into())
-    } else {
-        (Fit::Other, dev.into())
+/// Whether a .prg fits the watch, and the name of the device it was built
+/// for (its id when the device is not known).
+fn prg_fit(stem: &str, watch: &Watch, devices: &Devices) -> (Fit, String) {
+    let Some(id) = name_device_id(stem) else { return (Fit::Unknown, "no device in its name".into()) };
+    match devices.get(id) {
+        Some(d) if d.part_numbers.iter().any(|p| p == watch.part_number) => (Fit::Exact, d.name.clone()),
+        Some(d) => (Fit::Other, d.name.clone()),
+        None => (Fit::Unknown, id.to_string()),
     }
 }
 
@@ -205,7 +283,7 @@ pub fn iq_build(path: &Path, part_number: &str) -> Result<(String, Vec<u8>)> {
     Ok((file, data))
 }
 
-fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
+fn found(path: &Path, watch: &Watch, devices: &Devices) -> Option<Found> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     let meta = std::fs::metadata(path).ok()?;
     let file_name = path.file_name()?.to_string_lossy().to_string();
@@ -213,7 +291,7 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
     let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
     match ext.as_str() {
         "prg" => {
-            let (fit, built_for) = prg_fit(&stem, watch, sdk_ids);
+            let (fit, built_for) = prg_fit(&stem, watch, devices);
             let name = name_device_id(&stem).map(|d| stem[..stem.len() - d.len() - 1].to_string()).unwrap_or(stem.clone());
             // The UUID is in the first few hundred bytes; read only those.
             let uuid = {
@@ -233,7 +311,8 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
                     let has = products.iter().any(|p| p.part_number.as_deref() == Some(watch.part_number));
                     uuid = m.application.id.clone().map(|u| u.replace('-', "").to_ascii_lowercase());
                     if has {
-                        (Fit::Exact, if n == 1 { "this watch".to_string() } else { format!("this watch, in a package for {n} devices") }, m.application.app_type)
+                        let me = devices.name_of(watch.part_number).unwrap_or(watch.description);
+                        (Fit::Exact, if n == 1 { me.to_string() } else { format!("{me}, in a package for {n} devices") }, m.application.app_type)
                     } else {
                         (Fit::Other, if n == 1 { "another device".to_string() } else { format!("{n} other devices") }, m.application.app_type)
                     }
@@ -252,8 +331,7 @@ fn found(path: &Path, watch: &Watch, sdk_ids: &[String]) -> Option<Found> {
 /// .prg and .iq files in the folders and all their sub-folders, best fit
 /// first. The walk stops after MAX_ENTRIES files and folders or below
 /// MAX_DEPTH levels, and says so in `stopped`.
-pub fn scan(folders: &[PathBuf], watch: &Watch) -> Scan {
-    let sdk_ids = sdk_device_ids(watch.part_number);
+pub fn scan(folders: &[PathBuf], watch: &Watch, devices: &Devices) -> Scan {
     let mut found = Vec::new();
     let mut seen = 0usize;
     let mut stopped = None;
@@ -281,16 +359,15 @@ pub fn scan(folders: &[PathBuf], watch: &Watch) -> Scan {
                     }
                     stack.push((p, depth + 1));
                 } else if t.is_file() {
-                    found.extend(self::found(&p, watch, &sdk_ids));
+                    found.extend(self::found(&p, watch, devices));
                 }
             }
         }
     }
     let rank = |f: Fit| match f {
         Fit::Exact => 0,
-        Fit::Probable => 1,
-        Fit::Unknown => 2,
-        Fit::Other => 3,
+        Fit::Unknown => 1,
+        Fit::Other => 2,
     };
     found.sort_by(|a, b| rank(a.fit).cmp(&rank(b.fit)).then(b.modified.cmp(&a.modified)));
     Scan { found, stopped }
@@ -312,13 +389,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_normalise_to_sdk_ids() {
-        assert_eq!(normalise("fenix 9 Pro - inReach, Solar, 47mm"), "fenix9prosolar47mm");
-        assert_eq!(normalise("fēnix 6 Pro Solar"), "fnix6prosolar");
-        assert_eq!(normalise("fenix 6 Pro Solar"), "fenix6prosolar");
-    }
-
-    #[test]
     fn reads_the_uuid_of_a_prg() {
         // Header section, then the entry section as in ClassicAnalog.prg.
         let mut b = vec![0xd0, 0x00, 0xd0, 0x0d, 0, 0, 0, 2, 0, 6];
@@ -338,7 +408,7 @@ mod tests {
         std::fs::write(deep.join("Face-fenix9prosolar47mm.prg"), b"x").unwrap();
         std::fs::write(root.join("node_modules").join("Other-fenix9prosolar47mm.prg"), b"x").unwrap();
         let w = Watch { part_number: "006-B4955-00", description: "fenix 9 Pro - inReach, Solar, 47mm" };
-        let s = scan(&[root.clone()], &w);
+        let s = scan(&[root.clone()], &w, &Devices::default());
         assert_eq!(s.found.len(), 1, "node_modules is skipped");
         assert_eq!(s.found[0].name, "Face");
         assert!(s.stopped.is_none());
@@ -346,15 +416,19 @@ mod tests {
     }
 
     #[test]
-    fn prg_names_match_by_device_id() {
+    fn prg_names_match_by_part_number() {
+        let store = br#"[{"id":"353","partNumber":"006-B4955-00","name":"fenix 9 Pro - Solar 47 mm","urlName":"fenix9pro-solar-47mm"},
+            {"id":"9","partNumber":"006-B3290-00","name":"fenix 6 Pro","urlName":"fenix6p"}]"#;
+        let devices = Devices::from_store(store).unwrap();
         let w9 = Watch { part_number: "006-B4955-00", description: "fenix 9 Pro - inReach, Solar, 47mm" };
         let w6 = Watch { part_number: "006-B3290-00", description: "fenix 6 Pro Solar" };
-        assert_eq!(prg_fit("ClassicAnalog-fenix9prosolar47mm", &w9, &[]).0, Fit::Probable);
-        assert_eq!(prg_fit("ClassicAnalog-fenix9prosolar47mm", &w6, &[]).0, Fit::Other);
-        assert_eq!(prg_fit("OldField-fenix6pro", &w6, &[]).0, Fit::Probable);
-        assert_eq!(prg_fit("Plain", &w9, &[]).0, Fit::Unknown);
-        let sdk = vec!["fenix9prosolar47mm".to_string()];
-        assert_eq!(prg_fit("ClassicAnalog-fenix9prosolar47mm", &w9, &sdk).0, Fit::Exact);
-        assert_eq!(prg_fit("X-fenix7", &w9, &sdk).0, Fit::Other);
+        assert_eq!(prg_fit("ClassicAnalog-fenix9prosolar47mm", &w9, &devices), (Fit::Exact, "fenix 9 Pro - Solar 47 mm".into()));
+        assert_eq!(prg_fit("ClassicAnalog-fenix9prosolar47mm", &w6, &devices), (Fit::Other, "fenix 9 Pro - Solar 47 mm".into()));
+        // The store calls the fenix 6 Pro fenix6p; without the SDK's files the id stays unknown.
+        assert_eq!(prg_fit("OldField-fenix6pro", &w6, &devices), (Fit::Unknown, "fenix6pro".into()));
+        let sdk = Devices { list: vec![DeviceType { id: "fenix6pro".into(), part_numbers: vec!["006-B3290-00".into()], name: "fēnix® 6 Pro".into() }] };
+        assert_eq!(prg_fit("OldField-fenix6pro", &w6, &sdk.merged(devices.clone())).0, Fit::Exact);
+        assert_eq!(prg_fit("Plain", &w9, &devices).0, Fit::Unknown);
+        assert_eq!(devices.name_of("006-B4955-00"), Some("fenix 9 Pro - Solar 47 mm"));
     }
 }
