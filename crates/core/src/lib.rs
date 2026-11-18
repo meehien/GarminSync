@@ -1,6 +1,7 @@
 //! GarminSync core: talks to Garmin watches and to Garmin's update service.
 
 pub mod cache;
+pub mod ciq;
 pub mod device_xml;
 pub mod filter;
 pub mod paths;

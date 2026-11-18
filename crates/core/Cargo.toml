@@ -13,6 +13,7 @@ quick-xml = { version = "0.38", features = ["serialize"] }
 ureq = "3"
 md-5 = "0.10"
 hex = "0.4"
+sevenz-rust2 = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
