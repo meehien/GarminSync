@@ -65,6 +65,7 @@ impl Drop for DeviceLock {
 }
 
 pub struct Device {
+    dev: IPortableDevice,
     content: IPortableDeviceContent,
     props: IPortableDeviceProperties,
     resources: IPortableDeviceResources,
@@ -142,7 +143,7 @@ impl Device {
             let content = dev.Content()?;
             let props = content.Properties()?;
             let resources = content.Transfer()?;
-            Ok(Device { content, props, resources, _lock: lock })
+            Ok(Device { dev, content, props, resources, _lock: lock })
         }
     }
 
@@ -258,6 +259,99 @@ impl Device {
     /// watch's FAT file system does.
     pub fn child(&self, parent: &str, name: &str) -> Result<Option<Object>> {
         Ok(self.children(parent)?.into_iter().find(|o| o.name.eq_ignore_ascii_case(name)))
+    }
+
+    /// Runs an MTP operation with a data phase from the device (for Garmin's
+    /// vendor operations, which WPD has no call of its own for) and returns
+    /// the response code and the data.
+    pub fn mtp_read(&self, op: u16, params: &[u32]) -> Result<(u32, Vec<u8>)> {
+        let cmd = |key: &PROPERTYKEY| -> Result<IPortableDeviceValues> {
+            unsafe {
+                let v: IPortableDeviceValues = CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER)?;
+                v.SetGuidValue(&WPD_PROPERTY_COMMON_COMMAND_CATEGORY, &key.fmtid)?;
+                v.SetUnsignedIntegerValue(&WPD_PROPERTY_COMMON_COMMAND_ID, key.pid)?;
+                Ok(v)
+            }
+        };
+        unsafe {
+            let v = cmd(&WPD_COMMAND_MTP_EXT_EXECUTE_COMMAND_WITH_DATA_TO_READ)?;
+            v.SetUnsignedIntegerValue(&WPD_PROPERTY_MTP_EXT_OPERATION_CODE, op as u32)?;
+            let ps: IPortableDevicePropVariantCollection = CoCreateInstance(&PortableDevicePropVariantCollection, None, CLSCTX_INPROC_SERVER)?;
+            for p in params {
+                ps.Add(&PROPVARIANT::from(*p))?;
+            }
+            v.SetIPortableDevicePropVariantCollectionValue(&WPD_PROPERTY_MTP_EXT_OPERATION_PARAMS, &ps)?;
+            let r = self.dev.SendCommand(0, &v).with_context(|| format!("MTP operation {op:#06x}"))?;
+            r.GetErrorValue(&WPD_PROPERTY_COMMON_HRESULT)?.ok().with_context(|| format!("MTP operation {op:#06x}"))?;
+            let ctx = take_pwstr(r.GetStringValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT)?);
+            let total = r.GetUnsignedLargeIntegerValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_TOTAL_DATA_SIZE)? as usize;
+            let mut data = Vec::with_capacity(total);
+            while data.len() < total {
+                let want = (total - data.len()).min(1 << 20) as u32;
+                let v = cmd(&WPD_COMMAND_MTP_EXT_READ_DATA)?;
+                v.SetStringValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT, &HSTRING::from(&ctx))?;
+                v.SetUnsignedIntegerValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_NUM_BYTES_TO_READ, want)?;
+                let buf = vec![0u8; want as usize];
+                v.SetBufferValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_DATA, &buf)?;
+                let r = self.dev.SendCommand(0, &v).context("MTP read")?;
+                r.GetErrorValue(&WPD_PROPERTY_COMMON_HRESULT)?.ok().context("MTP read")?;
+                let mut ptr = std::ptr::null_mut();
+                let mut len = 0u32;
+                r.GetBufferValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_DATA, &mut ptr, &mut len)?;
+                let got = r.GetUnsignedIntegerValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_NUM_BYTES_READ).unwrap_or(len).min(len);
+                data.extend_from_slice(std::slice::from_raw_parts(ptr, got as usize));
+                CoTaskMemFree(Some(ptr as _));
+                if got == 0 {
+                    break;
+                }
+            }
+            let v = cmd(&WPD_COMMAND_MTP_EXT_END_DATA_TRANSFER)?;
+            v.SetStringValue(&WPD_PROPERTY_MTP_EXT_TRANSFER_CONTEXT, &HSTRING::from(&ctx))?;
+            let r = self.dev.SendCommand(0, &v).context("MTP end of transfer")?;
+            let code = r.GetUnsignedIntegerValue(&WPD_PROPERTY_MTP_EXT_RESPONSE_CODE).unwrap_or(0);
+            Ok((code, data))
+        }
+    }
+
+    /// The children of a folder including the ones the watch leaves out of
+    /// the normal listing (GARMIN/Apps/Media holds the installed apps), by
+    /// Garmin's vendor operation 0x9002 (GetObjectIds), as Express does.
+    pub fn all_children(&self, parent: &Object) -> Result<Vec<Object>> {
+        let mut out = self.children(&parent.id)?;
+        let handle = |id: &str| u32::from_str_radix(id.trim_start_matches(['o', 's']), 16).ok();
+        let (Some(storage), Some(h)) = (handle(&self.storage()?.id), handle(&parent.id)) else { return Ok(out) };
+        let (code, data) = self.mtp_read(0x9002, &[storage, h])?;
+        if code != 0x2001 {
+            return Ok(out);
+        }
+        // An MTP array of handles: a count, then the handles.
+        let n = data.get(..4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize).unwrap_or(0);
+        for c in data.get(4..4 + 4 * n).unwrap_or(&[]).chunks_exact(4) {
+            let id = format!("o{:X}", u32::from_le_bytes(c.try_into().unwrap()));
+            if !out.iter().any(|o| o.id == id) {
+                if let Ok(o) = self.object(&id) {
+                    out.push(o);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The object at a "/" separated path, also below folders the watch
+    /// hides (see all_children).
+    pub fn find_any(&self, path: &str) -> Result<Option<Object>> {
+        let mut cur = self.storage()?;
+        for part in path.split('/').filter(|p| !p.is_empty()) {
+            let next = match self.child(&cur.id, part)? {
+                Some(o) => Some(o),
+                None => self.all_children(&cur)?.into_iter().find(|o| o.name.eq_ignore_ascii_case(part)),
+            };
+            match next {
+                Some(o) => cur = o,
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(cur))
     }
 
     /// Free bytes on the device's storage.

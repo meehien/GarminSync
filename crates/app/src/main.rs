@@ -743,10 +743,8 @@ fn import_keys(dir: Option<String>) -> Result<garminsync_core::keys::GarminKeys,
 async fn remove_apps(id: String, uuids: Vec<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, true).map_err(err)?;
-        let out = dev.read_path("GARMIN/Apps/OUT.BIN").map_err(err)?;
-        let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
-        let req = garminsync_core::installed::removal_request(&out, pending.as_deref(), &uuids).map_err(err)?;
-        dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {}).map_err(err)?;
+        let x = read_xml(&dev, &id)?;
+        garminsync_core::install::remove_apps(&dev, &x, &uuids).map_err(err)?;
         Ok(())
     })
     .await
@@ -757,7 +755,14 @@ async fn remove_apps(id: String, uuids: Vec<String>) -> Result<(), String> {
 #[tauri::command]
 async fn change_apps(id: String, changes: Vec<garminsync_core::installed::Change>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        use garminsync_core::installed::Change;
         let dev = mtp::Device::open(&id, true).map_err(err)?;
+        // A removal deletes the app's file as well (install::remove_apps).
+        let uninstall: Vec<String> = changes.iter().filter_map(|c| if let Change::Uninstall { uuid } = c { Some(uuid.clone()) } else { None }).collect();
+        if !uninstall.is_empty() {
+            let x = read_xml(&dev, &id)?;
+            garminsync_core::install::remove_apps(&dev, &x, &uninstall).map_err(err)?;
+        }
         let out = dev.read_path("GARMIN/Apps/OUT.BIN").map_err(err)?;
         let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
         let req = garminsync_core::installed::change_request(&out, pending.as_deref(), &changes).map_err(err)?;

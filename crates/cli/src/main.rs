@@ -115,6 +115,13 @@ enum Cmd {
     },
     /// Show the keys GarminSync uses (secrets shortened).
     Keys,
+    /// List an object by its WPD id (e.g. o100007A) with its properties and
+    /// children, the ones the watch hides from the normal listing included.
+    LsId {
+        id: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// What the Garmin sign-in gives for the watch, read only: account,
     /// registration, store app updates, where activities go, and how many of
     /// the watch's activities Connect has.
@@ -382,9 +389,9 @@ fn run(cmd: Cmd) -> Result<()> {
                 }
                 uuids.push(a.uuid.clone());
             }
-            let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
-            let req = installed::removal_request(&out, pending.as_deref(), &uuids)?;
-            dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
+            for f in garminsync_core::install::remove_apps(&dev, &read_xml(&dev)?, &uuids)? {
+                println!("deleted {f}");
+            }
             println!("GARMIN/Apps/IN.BIN written; disconnect the watch to remove {}", apps.join(", "));
         }
         Cmd::Put { file, dir, device } => {
@@ -463,6 +470,18 @@ fn run(cmd: Cmd) -> Result<()> {
             println!("cleanup: {}", if dev.find(dir)?.is_none() { "ok" } else { "FOLDER STILL THERE" });
         }
         Cmd::ImportKeys { .. } | Cmd::Keys => unreachable!("handled in main"),
+        Cmd::LsId { id, device } => {
+            // Vendor MTP operations need the device open for writing.
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            for (k, v) in dev.properties(&id)? {
+                if k.starts_with("object.") {
+                    println!("{k} = {v}");
+                }
+            }
+            for o in dev.all_children(&dev.object(&id)?)? {
+                println!("{}\t{}\t{}\t{}", if o.is_folder { "d" } else { "f" }, o.size.unwrap_or(0), o.name, o.id);
+            }
+        }
         Cmd::ConnectStatus { device } => {
             use garminsync_core::{connect, fit, installed, keys};
             let k = keys::load();

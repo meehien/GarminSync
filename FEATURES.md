@@ -40,4 +40,5 @@ One row per feature, with the issue and branch it came from.
 | Connect status per activity (matchesByDeviceId), upload to the FIT_TYPE_4 upload places; store apps checked shown in Updates; CLI connect-status | built; account read works, rest not run with the watch yet | #29 | feat/28-activities-connect |
 | Music playlists (.m3u8 as Express writes them): list, make from ticked tracks, add, reorder, remove, rename, delete | done in the UI mock; not run on the watch yet | #30 | feat/30-playlists |
 | Builds matched to the watch by part number through a device table (SDK device files + the Connect IQ store list, cached), shown with the device name; unknown ids are not guessed | done; Authenticator, ClassicAnalog and Home match the fenix 9 Pro exactly | #31 | fix/31-device-names |
+| Removing a Connect IQ app deletes its file in the hidden GARMIN/Apps/Media (Garmin vendor operation 0x9002) before IN.BIN, as Express does; CLI ls-id | done; Authenticator removed on the fenix 9 Pro | #32 | fix/32-remove-app-file |
 | fenix 6 Pro | not tested yet | | |

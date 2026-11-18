@@ -411,7 +411,7 @@
   }
 
   async function removeApp(a) {
-    if (!(await askUser(`Remove ${a.name} from the watch? It is removed when you disconnect the watch.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
+    if (!(await askUser(`Remove ${a.name} from the watch? Its file is deleted now and the watch drops the app, with its data, when you disconnect it. To have it back, install it again.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
     try {
       await invoke("remove_apps", { id: selected, uuids: [a.uuid] });
       note(`${a.name} will be removed when the watch is disconnected`);
@@ -433,7 +433,7 @@
 
   async function entryAction(e) {
     if (e.ciq) {
-      if (!(await askUser(`Remove ${e.name} from the watch? It is removed when you disconnect the watch.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
+      if (!(await askUser(`Remove ${e.name} from the watch? Its file is deleted now and the watch drops the app, with its data, when you disconnect it. To have it back, install it again.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
       changeApps([{ op: "uninstall", uuid: e.uuid }], `remove ${e.name}`);
     } else {
       changeApps([{ op: "menu", uuid: e.uuid, kind: e.kind, in_menu: !shownInMenu(e) }], `${shownInMenu(e) ? "take out of the menu" : "add to the menu"}: ${e.name}`);
@@ -938,7 +938,7 @@
             </div>
           {/if}
           {#if pendingCount}
-            <div class="pendingbar"><span>{pendingCount} change{pendingCount === 1 ? "" : "s"} waiting: the watch applies them when you disconnect it.</span><button class="btn" disabled={!!busy} onclick={cancelChanges}>Cancel changes</button></div>
+            <div class="pendingbar"><span>{pendingCount} change{pendingCount === 1 ? "" : "s"} waiting: the watch applies them when you disconnect it.</span><button class="btn" disabled={!!busy} onclick={cancelChanges} title={apps.pending_removal.length ? "Undoes the menu changes; a removed app's file is already deleted" : "Undoes the menu changes"}>Cancel changes</button></div>
           {/if}
           {#snippet entryRow(e)}
             <div class="row">

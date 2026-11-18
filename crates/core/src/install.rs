@@ -264,3 +264,44 @@ pub fn update_apps(
     }
     Ok(written)
 }
+
+/// Removes Connect IQ apps the way Express does it: the program file of each
+/// is deleted first, then the request (IN.BIN without them) is written for
+/// the watch to apply when it is disconnected. The watch keeps an app whose
+/// file is still there whatever IN.BIN says. The files are in the folders of
+/// the IQ data types of GarminDevice.xml (GARMIN/APPS/MEDIA on a fenix 9),
+/// which the watch leaves out of the normal listing; a copy waiting in
+/// GARMIN/Apps to be installed goes too, or the watch would install it
+/// again. Returns the files deleted.
+pub fn remove_apps(dev: &Device, xml: &crate::device_xml::DeviceXml, uuids: &[String]) -> Result<Vec<String>> {
+    use crate::installed;
+    let out = dev.read_path("GARMIN/Apps/OUT.BIN")?;
+    let all = installed::parse(&out)?;
+    let mut dirs: Vec<(String, String)> = xml
+        .data_types
+        .iter()
+        .filter(|t| t.name.starts_with("IQ") && t.to_unit() && t.extension.eq_ignore_ascii_case("prg"))
+        .map(|t| (t.path.trim_end_matches('/').to_string(), t.extension.clone()))
+        .collect();
+    dirs.push(("GARMIN/Apps".into(), "prg".into()));
+    dirs.sort_by_key(|(d, _)| d.to_ascii_lowercase());
+    dirs.dedup_by_key(|(d, _)| d.to_ascii_lowercase());
+    let mut gone = Vec::new();
+    for u in uuids {
+        let Some(a) = all.iter().find(|a| a.uuid.eq_ignore_ascii_case(u)) else { bail!("{u} is not installed") };
+        if a.file_name.is_empty() {
+            continue;
+        }
+        for (dir, ext) in &dirs {
+            let path = format!("{dir}/{}.{ext}", a.file_name);
+            if let Some(o) = dev.find_any(&path)? {
+                dev.delete(&o.id)?;
+                gone.push(path);
+            }
+        }
+    }
+    let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
+    let req = installed::removal_request(&out, pending.as_deref(), uuids)?;
+    dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
+    Ok(gone)
+}
