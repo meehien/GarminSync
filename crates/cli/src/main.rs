@@ -115,6 +115,13 @@ enum Cmd {
     },
     /// Show the keys GarminSync uses (secrets shortened).
     Keys,
+    /// What the Garmin sign-in gives for the watch, read only: account,
+    /// registration, store app updates, where activities go, and how many of
+    /// the watch's activities Connect has.
+    ConnectStatus {
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Delete one file on the watch (not a folder).
     Rm {
         path: String,
@@ -456,6 +463,42 @@ fn run(cmd: Cmd) -> Result<()> {
             println!("cleanup: {}", if dev.find(dir)?.is_none() { "ok" } else { "FOLDER STILL THERE" });
         }
         Cmd::ImportKeys { .. } | Cmd::Keys => unreachable!("handled in main"),
+        Cmd::ConnectStatus { device } => {
+            use garminsync_core::{connect, fit, installed, keys};
+            let k = keys::load();
+            let auth = connect::load_auth().ok_or_else(|| anyhow::anyhow!("not signed in (sign in from the app)"))?;
+            let conn = connect::Connect::new(&k, &auth, "en-GB");
+            println!("account: {}", conn.account_name()?);
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            let x = read_xml(&dev)?;
+            println!("registered to it: {}", conn.registered(&x.unit_id)?);
+            let out = dev.read_path("GARMIN/Apps/OUT.BIN")?;
+            let apps: Vec<(String, u64, String)> = installed::entries(&out)?
+                .into_iter()
+                .filter(|e| e.ciq && !connect::is_builtin(&e.uuid))
+                .map(|e| (e.uuid, e.version, e.name))
+                .collect();
+            let items = conn.iq_updates(&x.part_number, &apps.iter().map(|(u, v, _)| (u.clone(), *v)).collect::<Vec<_>>())?;
+            println!("store apps checked: {} ({}), store answered for {}", apps.len(), apps.iter().map(|a| a.2.as_str()).collect::<Vec<_>>().join(", "), items.len());
+            for i in &items {
+                let have = apps.iter().find(|(u, ..)| connect::app_guid(u) == i.app_id.to_ascii_lowercase()).map(|a| a.1);
+                println!("  {} installed {:?} latest {} ({})", i.name, have, i.latest_internal_version_number, i.latest_version_name);
+            }
+            let places = conn.upload_locations(&x.unit_id, "00000000-0000-0000-0000-000000000000")?;
+            let mut kinds: Vec<&str> = places.iter().map(|p| p.0.as_str()).collect();
+            kinds.dedup();
+            println!("upload settings: {} places for {}", places.len(), kinds.join(" "));
+            let mut created = Vec::new();
+            for (_, o) in dev.walk("GARMIN/Activity")? {
+                let mut b = Vec::new();
+                dev.read_to(&o.id, &mut b, &mut |_| {})?;
+                if let Some(c) = fit::summary(&b).ok().and_then(|s| s.created) {
+                    created.push(c);
+                }
+            }
+            let m = conn.activity_matches(&x.unit_id, &created)?;
+            println!("activities on the watch: {}, in Connect: {}", created.len(), m.values().filter(|v| v.is_some()).count());
+        }
     }
     Ok(())
 }

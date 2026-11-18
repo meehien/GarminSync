@@ -62,6 +62,8 @@ struct UpdateList {
     /// Offers to install without asking: files the installed maps need
     /// that are missing and were not put back before.
     auto_repair: Vec<String>,
+    /// How many Connect IQ store apps were checked.
+    apps_checked: usize,
 }
 
 fn lang_of(st: &State<'_, AppState>) -> String {
@@ -90,12 +92,12 @@ fn store_apps(dev: &mtp::Device) -> Result<Vec<(String, u64, String)>, String> {
 }
 
 /// Newer versions of the watch's store apps, as offers.
-fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<Vec<updates::Offer>, String> {
+fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<(Vec<updates::Offer>, usize), String> {
     let conn = connect(lang)?;
     let apps = store_apps(dev)?;
     let list: Vec<(String, u64)> = apps.iter().map(|(u, v, _)| (u.clone(), *v)).collect();
     let items = conn.iq_updates(&xml.part_number, &list).map_err(err)?;
-    Ok(items
+    let offers = items
         .into_iter()
         .filter_map(|i| {
             let (_, v, name) = apps.iter().find(|(u, _, _)| connect::app_guid(u) == i.app_id.to_ascii_lowercase())?;
@@ -117,7 +119,8 @@ fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<Vec<upda
                 shares_with: vec![],
             })
         })
-        .collect())
+        .collect();
+    Ok((offers, apps.len()))
 }
 
 #[derive(Serialize, Clone)]
@@ -148,6 +151,12 @@ struct Settings {
     /// that GarminSync and the watch do not undo each other; the entry goes
     /// when the file is on the watch again.
     auto_repaired: Vec<String>,
+    /// Activities put back on a watch from the activity folder, as
+    /// "<unit id>|<file name>".
+    restored: Vec<String>,
+    /// GarminSync's own installation id for Garmin's upload settings
+    /// (Express sends its installation GUID).
+    client_guid: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -341,14 +350,14 @@ async fn check_updates(app: AppHandle, st: State<'_, AppState>, id: String) -> R
             }
             missing.into_iter().filter(|m| !s.auto_repaired.contains(&format!("{unit}{m}"))).collect()
         };
-        let apps_note = match app_offers(&dev, &c.xml, &lang) {
-            Ok(a) => {
+        let (apps_note, apps_checked) = match app_offers(&dev, &c.xml, &lang) {
+            Ok((a, n)) => {
                 offers.extend(a);
-                String::new()
+                (String::new(), n)
             }
-            Err(e) => e,
+            Err(e) => (e, 0),
         };
-        Ok(UpdateList { offers, maps, apps_note, auto_repair })
+        Ok(UpdateList { offers, maps, apps_note, auto_repair, apps_checked })
     })
     .await
     .map_err(err)?
@@ -977,6 +986,10 @@ struct Activity {
     id: String,
     summary: Option<garminsync_core::fit::Summary>,
     saved: bool,
+    /// False for an activity that is only in the activity folder.
+    on_watch: bool,
+    /// GarminSync already put it back on this watch.
+    restored: bool,
 }
 
 /// Summaries already read, so a FIT file is read from the watch only once.
@@ -1002,7 +1015,7 @@ async fn activities_list(app: AppHandle, id: String) -> Result<Vec<Activity>, St
                 continue;
             }
             let size = o.size.unwrap_or(0);
-            let key = format!("{}:{}", o.name, size);
+            let key = format!("2:{}:{}", o.name, size);
             let summary = match cache.get(&key) {
                 Some(s) => Some(s.clone()),
                 None => {
@@ -1015,7 +1028,38 @@ async fn activities_list(app: AppHandle, id: String) -> Result<Vec<Activity>, St
                 }
             };
             let saved = folder.as_ref().is_some_and(|f| std::fs::metadata(PathBuf::from(f).join(&o.name)).map(|m| m.len() == size).unwrap_or(false));
-            out.push(Activity { name: o.name, size, id: o.id, summary, saved });
+            out.push(Activity { name: o.name, size, id: o.id, summary, saved, on_watch: true, restored: false });
+        }
+        // Activities saved on the PC that the watch no longer has can be put
+        // back (see activities_restore).
+        if let Some(f) = &folder {
+            let unit = read_xml(&dev, &id).map(|x| x.unit_id).unwrap_or_default();
+            let restored = st.settings.lock().unwrap().restored.clone();
+            let entries = std::fs::read_dir(f).map(|d| d.flatten().collect::<Vec<_>>()).unwrap_or_default();
+            for e in entries {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.to_ascii_lowercase().ends_with(".fit") || out.iter().any(|a| a.on_watch && a.name.eq_ignore_ascii_case(&name)) {
+                    continue;
+                }
+                let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                let key = format!("2:{name}:{size}");
+                let summary = match cache.get(&key) {
+                    Some(s) => Some(s.clone()),
+                    None => {
+                        let s = std::fs::read(e.path()).ok().and_then(|b| garminsync_core::fit::summary(&b).ok());
+                        if let Some(s) = &s {
+                            cache.insert(key, s.clone());
+                        }
+                        s
+                    }
+                };
+                // Only activities (FIT file type 4): the folder may hold other FIT files.
+                if summary.as_ref().and_then(|s| s.file_type) != Some(4) {
+                    continue;
+                }
+                let restored = restored.contains(&format!("{unit}|{name}"));
+                out.push(Activity { name, size, id: String::new(), summary, saved: true, on_watch: false, restored });
+            }
         }
         if let Ok(d) = &st.data {
             let _ = std::fs::write(d.join("activity-cache.json"), serde_json::to_vec(&cache).unwrap_or_default());
@@ -1066,6 +1110,95 @@ async fn activities_save(app: AppHandle, id: String, names: Option<Vec<String>>)
         }
         emit(&app, "activities", "done", "", total, total, &format!("{} activit(ies) saved to {}", todo.len(), folder.display()));
         Ok(todo.len())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Which activities Connect already has, by FIT time_created: the activity
+/// id, or null when Connect does not have it.
+#[tauri::command]
+async fn activities_connect(st: State<'_, AppState>, id: String, created: Vec<u32>) -> Result<std::collections::HashMap<String, Option<u64>>, String> {
+    let lang = lang_of(&st);
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = connect(&lang)?;
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let unit = read_xml(&dev, &id)?.unit_id;
+        drop(dev);
+        let m = conn.activity_matches(&unit, &created).map_err(err)?;
+        Ok(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Uploads activities from the watch to Garmin Connect, to the addresses
+/// Garmin's upload settings give for activities (FIT_TYPE_4). Returns the
+/// result per file: "uploaded" or "already in Connect".
+#[tauri::command]
+async fn activities_upload(app: AppHandle, id: String, names: Vec<String>) -> Result<Vec<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let lang = lang_of(&st);
+        let guid = {
+            let mut s = st.settings.lock().unwrap();
+            if s.client_guid.is_empty() {
+                use md5::{Digest, Md5};
+                let h = hex::encode(Md5::digest(format!("{:?}{}", std::time::SystemTime::now(), std::process::id())));
+                s.client_guid = format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]);
+                save(&st, &s)?;
+            }
+            s.client_guid.clone()
+        };
+        let conn = connect(&lang)?;
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let unit = read_xml(&dev, &id)?.unit_id;
+        let places: Vec<(String, bool)> =
+            conn.upload_locations(&unit, &guid).map_err(err)?.into_iter().filter(|(t, ..)| t == "FIT_TYPE_4").map(|(_, u, s)| (u, s)).collect();
+        if places.is_empty() {
+            return Err("Garmin's upload settings for this watch have no place for activities".into());
+        }
+        let files = dev.walk("GARMIN/Activity").map_err(err)?;
+        let mut out = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let Some((_, o)) = files.iter().find(|(_, o)| o.name.eq_ignore_ascii_case(name)) else { continue };
+            let mut data = Vec::new();
+            dev.read_to(&o.id, &mut data, &mut |_| {}).map_err(err)?;
+            let mut took = false;
+            for (url, signed) in &places {
+                took |= conn.upload(url, *signed, &data).map_err(err)?;
+            }
+            emit(&app, "upload", "transfer", name, i as u64 + 1, names.len() as u64, "");
+            out.push((name.clone(), if took { "uploaded" } else { "already in Connect" }.to_string()));
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Puts activities from the activity folder back on the watch: the watch
+/// takes activity files (FIT type 4) in from GARMIN/NewFiles when it is
+/// disconnected, as GarminDevice.xml says. What was restored is kept per
+/// watch so it is not sent twice.
+#[tauri::command]
+async fn activities_restore(app: AppHandle, id: String, names: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let folder = st.settings.lock().unwrap().activity_folder.clone().ok_or("no activity folder chosen")?;
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let unit = read_xml(&dev, &id)?.unit_id;
+        let files: Vec<(PathBuf, String)> = names.iter().map(|n| (PathBuf::from(&folder).join(n), n.clone())).collect();
+        let n = copy_to_watch(&app, &dev, "restore", "GARMIN/NewFiles", &files)?;
+        let mut s = st.settings.lock().unwrap();
+        for name in &names {
+            let k = format!("{unit}|{name}");
+            if !s.restored.contains(&k) {
+                s.restored.push(k);
+            }
+        }
+        save(&st, &s)?;
+        Ok(n)
     })
     .await
     .map_err(err)?
@@ -1239,6 +1372,9 @@ fn main() {
             set_activity_folder,
             activities_save,
             send_fit,
+            activities_restore,
+            activities_connect,
+            activities_upload,
         ])
         .run(tauri::generate_context!())
         .expect("GarminSync failed to start");

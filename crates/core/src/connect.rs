@@ -385,6 +385,81 @@ impl Connect {
     }
 }
 
+impl Connect {
+    /// Which of the device's activities Connect has, by FIT time_created:
+    /// Some(activity id) when it has it, None when it does not.
+    pub fn activity_matches(&self, unit_id: &str, created: &[u32]) -> Result<std::collections::HashMap<u32, Option<u64>>> {
+        let mut ids: Vec<u32> = created.to_vec();
+        ids.sort();
+        ids.dedup();
+        let mut out = std::collections::HashMap::new();
+        // Express sends every id in one query; long lists go in parts.
+        for chunk in ids.chunks(50) {
+            let q: String = std::iter::once(format!("deviceId={unit_id}")).chain(chunk.iter().map(|i| format!("externalIds={i}"))).collect::<Vec<_>>().join("&");
+            let url = format!("{CONNECT}/activity-search-service-1.2/json/matchesByDeviceId?{q}");
+            let r = self
+                .headers(ureq::post(&url), "POST", &url, true)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Accept", "application/json")
+                .send(q.as_bytes())
+                .map_err(|e| status_error(e, "activity matches"))?;
+            let v: Value = Self::json(r, "activity matches")?;
+            for i in chunk {
+                let m = &v["matches"][i.to_string()];
+                out.insert(*i, m["match"]["activityId"].as_u64());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Where Garmin wants a device's files uploaded, per FIT data type name
+    /// (e.g. FIT_TYPE_4 for activities): (url, signed).
+    pub fn upload_locations(&self, unit_id: &str, client_guid: &str) -> Result<Vec<(String, String, bool)>> {
+        let url = format!(
+            "https://omt.garmin.com/UploadConfigurationService/UnitUploadSettings/{unit_id}?clientId={}&enforceConsent=False",
+            self.keys.upload_client_id
+        );
+        let r = ureq::get(&url)
+            .header("Garmin-Client-Guid", client_guid)
+            .header("Garmin-Client-Name", "express")
+            .header("Accept", "application/json")
+            .call()
+            .map_err(|e| status_error(e, "upload settings"))?;
+        let v: Value = Self::json(r, "upload settings")?;
+        let mut out = Vec::new();
+        for t in v["dataTypes"].as_array().into_iter().flatten() {
+            for l in t["uploadLocations"].as_array().into_iter().flatten() {
+                if let Some(u) = l["url"].as_str() {
+                    out.push((t["dataTypeName"].as_str().unwrap_or("").to_string(), u.to_string(), l["requiresAuthentication"].as_bool().unwrap_or(true)));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Uploads one file. Ok(true) when Connect took it, Ok(false) when it
+    /// already had it.
+    pub fn upload(&self, url: &str, signed: bool, data: &[u8]) -> Result<bool> {
+        // Express signs only the locations that require it.
+        let req = if signed { self.headers(ureq::post(url), "POST", url, true) } else { ureq::post(url).header("X-garmin-client-id", &self.keys.client_id) };
+        let r = req.header("Content-Type", "application/octet-stream").header("Accept", "application/json").send(data);
+        match r {
+            Ok(r) => {
+                let v: Value = Self::json(r, "upload").unwrap_or_default();
+                let fails = v["detailedImportResult"]["failures"].as_array().cloned().unwrap_or_default();
+                // Express treats failure codes 202 and 408 as "already there".
+                let dup = fails.iter().flat_map(|f| f["messages"].as_array().cloned().unwrap_or_default()).any(|m| matches!(m["code"].as_i64(), Some(202 | 408)));
+                if !fails.is_empty() && !dup {
+                    bail!("Connect did not take the file: {}", fails[0]["messages"][0]["content"].as_str().unwrap_or("no reason given"));
+                }
+                Ok(!dup)
+            }
+            Err(ureq::Error::StatusCode(409)) => Ok(false),
+            Err(e) => Err(status_error(e, "upload")),
+        }
+    }
+}
+
 /// An HTTP status from a Garmin service (401 means signing in again).
 #[derive(Debug)]
 pub struct HttpStatus(pub u16, pub String);

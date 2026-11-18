@@ -36,4 +36,6 @@ One row per feature, with the issue and branch it came from.
 | Busy state cleared after a map removal; reads that fail while the watch is busy after connecting run again when their tab is opened; account name instead of the Connect GUID | done | #25 | fix/25-busy-state |
 | Files the installed maps need are checked at every check; missing ones (the watch deletes a removed map's files at disconnect, shared ones too) go back by themselves once each; Maps tab and remove dialog say what removal touches | done in the UI mock; on the watch DA69900.sid was put back by hand with the CLI | #26 | feat/26-map-files |
 | Questions in a dialog of the app (dark, red button for removals) instead of Windows message boxes | done | #27 | fix/27-dialogs |
+| Restore saved activities to the watch (GARMIN/NewFiles, FIT type 4 only, once per watch) | built; not run on the watch yet | #28 | feat/28-activities-connect |
+| Connect status per activity (matchesByDeviceId), upload to the FIT_TYPE_4 upload places; store apps checked shown in Updates; CLI connect-status | built; account read works, rest not run with the watch yet | #29 | feat/28-activities-connect |
 | fenix 6 Pro | not tested yet | | |

@@ -74,7 +74,12 @@
   let tracks = $derived(music ? music.tracks : []);
   let musicSize = $derived(music ? music.tracks.reduce((a, t) => a + t.size, 0) : 0);
   let selectedTracks = $derived(music ? music.tracks.filter((t) => musicSel[t.id]) : []);
-  let unsaved = $derived(activities ? activities.filter((a) => !a.saved) : []);
+  let unsaved = $derived(activities ? activities.filter((a) => a.on_watch && !a.saved) : []);
+  let onWatch = $derived(activities ? activities.filter((a) => a.on_watch) : []);
+  // Garmin Connect's answer per activity name: its activity id, null when
+  // Connect does not have it, absent when not asked (not signed in).
+  let inConnect = $state({});
+  let notInConnect = $derived(onWatch.filter((a) => inConnect[a.name] === null));
   // The watch's own list (OUT.BIN): what is in its menus, as Garmin Express shows it.
   const CIQ_STORE = "7cd38736510a448088010dfe2f5944af";
   const kindLabel = (e) =>
@@ -303,7 +308,35 @@
       activities = await invoke("activities_list", { id: selected });
     } catch (e) {
       failRead(e, "load activities");
+      return;
     }
+    loadConnectState();
+  }
+
+  async function loadConnectState() {
+    if (!account || !activities) return;
+    const list = onWatch.filter((a) => a.summary?.created != null);
+    if (!list.length) return;
+    try {
+      const m = await invoke("activities_connect", { id: selected, created: list.map((a) => a.summary.created) });
+      inConnect = Object.fromEntries(list.map((a) => [a.name, m[String(a.summary.created)] ?? null]));
+    } catch (e) {
+      fail(e, "Connect activities");
+    }
+  }
+
+  async function uploadActivities(names) {
+    await job("upload", async () => {
+      const r = await invoke("activities_upload", { id: selected, names });
+      for (const [n, what] of r) note(`${n}: ${what}`);
+    });
+    loadConnectState();
+  }
+
+  async function restoreActivities(names) {
+    await job("restore", () => invoke("activities_restore", { id: selected, names }));
+    note(`${names.length} activit${names.length === 1 ? "y" : "ies"} put in GARMIN/NewFiles: the watch takes ${names.length === 1 ? "it" : "them"} in when it is disconnected`);
+    loadActivities();
   }
 
   async function chooseActivityFolder() {
@@ -602,6 +635,7 @@
           account = e.payload;
           note(`signed in to Garmin as ${account.user}`);
           check();
+          loadConnectState();
         }
       }),
       listen("progress", (e) => {
@@ -774,7 +808,7 @@
             </button>
             <button class="tile" onclick={() => (tab = "activities")}>
               <h3><Icon name="activity" />Activities {#if unsaved.length && settings.activity_folder}<b class="badge">{unsaved.length}</b>{/if}</h3>
-              {#if activities}<div class="big">{activities.length} on the watch</div><div class="sub">{settings.activity_folder ? `${unsaved.length} not saved to the PC` : "Choose a folder to save them"}</div>
+              {#if activities}<div class="big">{onWatch.length} on the watch</div><div class="sub">{settings.activity_folder ? `${unsaved.length} not saved to the PC` : "Choose a folder to save them"}</div>
               {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
             </button>
             <button class="tile" onclick={() => (tab = "backup")}><h3><Icon name="backup" />Backup</h3><div class="big">Back up</div><div class="sub">System files or everything</div></button>
@@ -795,7 +829,8 @@
             {:else}
               <div class="emptybox ok">Everything on the watch is current: software and maps.</div>
             {/if}
-            {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>{/if}
+            {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>
+            {:else if upd.apps_checked}<div class="muted small">Connect IQ: {upd.apps_checked} app{upd.apps_checked === 1 ? "" : "s"} from the store checked{upd.offers.some((o) => o.key.startsWith("app:")) ? "" : ", all current"}.</div>{/if}
             {#if upd.maps !== "universal"}
               <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
             {/if}
@@ -960,9 +995,10 @@
           {/if}
         {:else if tab === "activities"}
           <div class="sect">
-            <h2>{["Activities", activities ? `${activities.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
+            <h2>{["Activities", activities ? `${onWatch.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
             <div class="actions">
               <button class="btn" disabled={!!busy} onclick={sendFit}>Send course or workout…</button>
+              {#if notInConnect.length}<button class="btn" disabled={!!busy} onclick={() => uploadActivities(notInConnect.map((a) => a.name))}>Upload {notInConnect.length} to Connect</button>{/if}
               <button class="btn primary" disabled={!!busy || (activities && !unsaved.length && !!settings.activity_folder)} onclick={() => saveActivities()}>Save new to PC</button>
             </div>
           </div>
@@ -974,17 +1010,27 @@
             <div class="list">
               {#each activities as a (a.name)}
                 <div class="row">
-                  <span class:accent={!a.saved}><Icon name="activity" size={18} /></span>
+                  <span class:accent={a.on_watch && !a.saved}><Icon name="activity" size={18} /></span>
                   <div class="grow">
                     <div class="t">{[a.summary?.sport ?? "Activity", a.summary?.start ? `${fmtDay(a.summary.start)} ${fmtTime(a.summary.start)}` : ""].filter(Boolean).join(" · ")}</div>
                     <div class="s">{[fmtDur(a.summary?.timer ?? a.summary?.elapsed), fmtKm(a.summary?.distance), a.summary?.avg_hr ? `${a.summary.avg_hr} bpm` : "", fmtSize(a.size)].filter(Boolean).join(" · ")}</div>
                   </div>
-                  {#if a.saved}<span class="chip ok">saved</span>{:else}<button class="btn" disabled={!!busy} onclick={() => saveActivities([a.name])}>Save</button>{/if}
+                  {#if !a.on_watch}
+                    {#if a.restored}<span class="chip ok" title="Put in GARMIN/NewFiles; the watch takes it in when it is disconnected">restored</span>
+                    {:else}<span class="chip">only on the PC</span><button class="btn" disabled={!!busy} onclick={() => restoreActivities([a.name])} title="Puts the saved file back on the watch">Restore</button>{/if}
+                  {:else}
+                    {#if typeof inConnect[a.name] === "number"}<span class="chip ok" title="Garmin Connect has this activity">in Connect</span>
+                    {:else if inConnect[a.name] === null}<button class="btn" disabled={!!busy} onclick={() => uploadActivities([a.name])}>Upload</button>{/if}
+                    {#if a.saved}<span class="chip ok">saved</span>{:else}<button class="btn" disabled={!!busy} onclick={() => saveActivities([a.name])}>Save</button>{/if}
+                  {/if}
                 </div>
               {/each}
             </div>
           {:else if activities}
             <div class="emptybox">No activities on the watch right now.</div>
+          {/if}
+          {#if activities && !account}
+            <div class="muted small">Sign in to Garmin (Settings) to see which activities Garmin Connect has and to upload the others.</div>
           {/if}
         {/if}
         {#if error}<div class="errorbox"><strong>Something went wrong</strong><div class="mono">{error}</div></div>{/if}
@@ -1119,8 +1165,8 @@
   .badge { font-size: 11px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: #fff; margin-left: auto; }
   .badge.grey { background: var(--line-2); color: var(--text); }
 
-  .sect { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
-  .sect h2 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+  .sect { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px; margin-top: 4px; }
+  .sect h2 { margin: 0; white-space: nowrap; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
   .actions { display: flex; gap: 6px; }
   .list { border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
   .row, .row2 { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }

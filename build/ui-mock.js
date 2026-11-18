@@ -2,7 +2,7 @@
 // (build/ui-shots.js). Data shaped like a real Fenix 9 with two updates.
 let cbs = {}, n = 0;
 const offer = (o) => ({ map: false, installed: null, notes: [], target: "", needed_by: [], missing: false, shares_with: [], removable: !!o.map, key: o.map ? `map:${o.part}` : o.part, ...o });
-const updateList = { maps: "universal", apps_note: "", auto_repair: [], offers: [
+const updateList = { maps: "universal", apps_note: "", auto_repair: [], apps_checked: 6, offers: [
   offer({ part: "006-V4955-00", name: "fenix 9 Pro Solar, 47mm - System Software Bundle", installed: "6.74", offered: "6.80", action: "Update", size: 78726701, target: "Garmin/GUPDATE.GSP" }),
   offer({ part: "006-DA699-00", name: "Etyp DA69900.sid", offered: "2.70", action: "Update", size: 1735829, target: "Garmin/SID/DA69900.sid", needed_by: ["TopoActive Central Europe", "TopoActive Western Europe", "TopoActive Eastern Europe", "TopoActive North Africa"], missing: true }),
   offer({ part: "006-D7672-14", map: true, name: "Garmin Ski Map", installed: "26.20", offered: "2026.30", action: "Update", size: 43700000, target: "Garmin/gmapski.img" }),
@@ -30,8 +30,9 @@ window.__TAURI_INTERNALS__ = {
         { file_name: "D7672140A.img", id: "x3", name: null, size: 43632640, part_number: "006-D7672-14", version: "26.20", garmin: true, locked: true },
         { file_name: "osm-wales.img", id: "x4", name: "OSM Wales 2026-11", size: 210000000, part_number: null, version: null, garmin: false, locked: false } ], 27119222784];
       case "activities_list": return [
-        { name: "2026-11-17-07-12-03.fit", size: 412000, id: "a1", saved: false, summary: { start: 1794899523, sport: "Running", elapsed: 3020, timer: 2950, distance: 8420, avg_hr: 148 } },
-        { name: "2026-11-15-10-01-44.fit", size: 1210000, id: "a2", saved: true, summary: { start: 1794733304, sport: "Hiking", elapsed: 11800, timer: 10900, distance: 14310, avg_hr: 121 } } ];
+        { name: "2026-11-17-07-12-03.fit", size: 412000, id: "a1", saved: false, on_watch: true, restored: false, summary: { start: 1794899523, created: 1163834723, sport: "Running", elapsed: 3020, timer: 2950, distance: 8420, avg_hr: 148 } },
+        { name: "2026-11-15-10-01-44.fit", size: 1210000, id: "a2", saved: true, on_watch: true, restored: false, summary: { start: 1794733304, created: 1163668504, sport: "Hiking", elapsed: 11800, timer: 10900, distance: 14310, avg_hr: 121 } },
+        { name: "2026-10-02-09-30-00.fit", size: 980000, id: "", saved: true, on_watch: false, restored: false, summary: { start: 1791019800, created: 1159955000, sport: "Cycling", elapsed: 7200, timer: 6900, distance: 41200, avg_hr: 131 } } ];
       case "scan_apps": return { prg_files: [], pending_removal: ["be81"], pending_menu: [["c0ffee15600d200a", 2, false]],
         entries: [
           { uuid: "c0ffee15600d20d7", kind: 1, name: "ECG App", in_menu: true, ciq: false, version: 0, size: 0 },
@@ -54,6 +55,7 @@ window.__TAURI_INTERNALS__ = {
       case "check_updates": return updateList;
       case "get_settings": return { backup_folder: "D:\\Backups\\Garmin", activity_folder: "D:\\Sport\\Activities", app_folders: ["D:\\Tools\\Podman\\data\\home\\claude\\work\\outputs\\tools\\garmin-watchface\\bin", "C:\\dev\\apps"] };
       case "map_preview": return "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="#ddd"/><path d="M200 40 L240 120 L180 200 L120 260 L150 180 Z" fill="#60b8db"/></svg>');
+      case "activities_connect": return Object.fromEntries((args.created || []).map((c, i) => [String(c), i === 0 ? null : 1000 + i]));
       case "account": return { user: "M", at: 1795000000 };
       case "get_keys": return { client_id: "EXPRESS", sso_app_id: "GARMIN_EXPRESS", di_client_id: "EXPRESS_PC", upload_client_id: "express-windows", consumer_key: "00000000-0000-0000-0000-000000000000", consumer_secret: "mock-secret-value-for-screenshots", download_salt: "mocksalt", source: "Garmin Express 7.29.1.0" };
       case "data_dir": return "D:\\Tools\\GarminSync\\GarminSyncData";

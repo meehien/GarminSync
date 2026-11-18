@@ -24,6 +24,10 @@ pub struct Summary {
     pub max_hr: Option<u8>,
     /// file_id type: 4 is an activity.
     pub file_type: Option<u8>,
+    /// file_id time_created as stored (seconds since 1989-12-31); Connect
+    /// knows an activity of a device by this number.
+    #[serde(default)]
+    pub created: Option<u32>,
 }
 
 pub fn sport_name(s: u8) -> String {
@@ -170,6 +174,7 @@ pub fn summary(data: &[u8]) -> Result<Summary> {
             let b = &data[off..off + size];
             match (d.global, num) {
                 (0, 0) => s.file_type = valid(b, d.big).map(|v| v as u8),
+                (0, 4) => s.created = valid(b, d.big).map(|v| v as u32),
                 (18, 2) => s.start = valid(b, d.big).map(|v| v + GARMIN_EPOCH),
                 (18, 5) => s.sport = valid(b, d.big).map(|v| sport_name(v as u8)),
                 (18, 6) => s.sub_sport = valid(b, d.big).map(|v| v as u8),
