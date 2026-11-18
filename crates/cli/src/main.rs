@@ -266,12 +266,15 @@ fn run(cmd: Cmd) -> Result<()> {
         }
         Cmd::Check { all, device, .. } => {
             let dev = mtp::Device::open(&pick(&device)?.id, false)?;
-            print_check(&Check::run(&Service::new("en-GB"), &read_xml(&dev)?)?, all);
+            let mut c = Check::run(&Service::new("en-GB"), &read_xml(&dev)?)?;
+            garminsync_core::install::mark_present(&dev, &mut c)?;
+            print_check(&c, all);
         }
         Cmd::Update { parts, dry_run, device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, !dry_run)?;
             let svc = Service::new("en-GB");
-            let check = Check::run(&svc, &read_xml(&dev)?)?;
+            let mut check = Check::run(&svc, &read_xml(&dev)?)?;
+            garminsync_core::install::mark_present(&dev, &mut check)?;
             let offers = check.offers();
             let todo: Vec<_> = offers
                 .iter()
@@ -408,7 +411,7 @@ fn run(cmd: Cmd) -> Result<()> {
         Cmd::Ls { path, device } => {
             let dev = mtp::Device::open(&pick(&device)?.id, false)?;
             for (p, o) in dev.walk(&path)? {
-                println!("{}\t{}\t{}", if o.is_folder { "d" } else { "f" }, o.size.unwrap_or(0), p);
+                println!("{}\t{}\t{}\t{}", if o.is_folder { "d" } else { "f" }, o.size.unwrap_or(0), p, o.id);
             }
         }
         Cmd::Head { path, bytes, device } => {

@@ -33,6 +33,44 @@ fn put(dev: &Device, path: &str, local: &std::path::Path, part: &str, progress: 
     Ok(())
 }
 
+/// Marks as current the software parts the watch has although its
+/// GarminDevice.xml does not list them: the target file is on the watch with
+/// the size and MD5 of Garmin's file. The watch leaves the map element files
+/// (Etyp) out of the XML on some connections, and the service then offers
+/// them again. Returns the parts marked.
+pub fn mark_present(dev: &Device, check: &mut Check) -> Result<Vec<String>> {
+    use md5::{Digest, Md5};
+    let mut marked = Vec::new();
+    for u in check.software.iter_mut() {
+        if u.installation.is_reinstall || u.data_type == "UpdateMetadata" || check.xml.part(&u.part_number).is_some_and(|p| p.version.is_some()) {
+            continue;
+        }
+        let (d, n) = u.target();
+        let path = if d.is_empty() { n } else { format!("{d}/{n}") };
+        let Some(o) = dev.find(&path)? else { continue };
+        if o.size != Some(u.deliverable.size_in_bytes) {
+            continue;
+        }
+        let mut h = Md5::new();
+        struct W<'a>(&'a mut Md5);
+        impl std::io::Write for W<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.update(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        dev.read_to(&o.id, &mut W(&mut h), &mut |_| {})?;
+        if hex::encode(h.finalize()).eq_ignore_ascii_case(&u.deliverable.md5) {
+            u.installation.is_reinstall = true;
+            marked.push(u.part_number.clone());
+        }
+    }
+    Ok(marked)
+}
+
 /// Installs the offers named by `keys` (Offer::key): software parts with
 /// their metadata entries, then maps. `salt` is the download token salt.
 pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {

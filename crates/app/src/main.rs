@@ -162,9 +162,37 @@ fn list_devices(app: &AppHandle) -> Result<Devices, String> {
     Ok(Devices { watches, garmin_mode: mtp::garmin_mode_count(), known })
 }
 
-fn read_xml(dev: &mtp::Device) -> Result<DeviceXml, String> {
-    let raw = dev.read_path("GARMIN/GarminDevice.xml").map_err(err)?;
-    DeviceXml::parse(&String::from_utf8_lossy(&raw)).map_err(err)
+/// GarminDevice.xml of each connected watch as read first in the connection.
+/// The watch rewrites the file after it connects (on some connections, a few
+/// seconds in, with the map element files added), and a read during the
+/// rewrite fails with E_FAIL. The jobs that run on connect therefore use this
+/// copy; the update check reads the file again and falls back to it.
+static XMLS: std::sync::OnceLock<Mutex<std::collections::HashMap<String, DeviceXml>>> = std::sync::OnceLock::new();
+
+fn xmls() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, DeviceXml>> {
+    XMLS.get_or_init(Default::default).lock().unwrap()
+}
+
+fn read_xml_fresh(dev: &mtp::Device, id: &str) -> Result<DeviceXml, String> {
+    let read = dev
+        .read_path("GARMIN/GarminDevice.xml")
+        .map_err(err)
+        .and_then(|raw| DeviceXml::parse(&String::from_utf8_lossy(&raw)).map_err(err));
+    match read {
+        Ok(x) => {
+            xmls().insert(id.to_string(), x.clone());
+            Ok(x)
+        }
+        Err(e) => xmls().get(id).cloned().ok_or(e),
+    }
+}
+
+fn read_xml(dev: &mtp::Device, id: &str) -> Result<DeviceXml, String> {
+    let cached = xmls().get(id).cloned();
+    match cached {
+        Some(x) => Ok(x),
+        None => read_xml_fresh(dev, id),
+    }
 }
 
 #[tauri::command]
@@ -193,7 +221,7 @@ async fn devices(app: AppHandle) -> Result<Devices, String> {
 async fn device_info(id: String) -> Result<Info, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
-        let x = read_xml(&dev)?;
+        let x = read_xml(&dev, &id)?;
         let st = dev.storage().map_err(err)?;
         let props = dev.properties(&st.id).map_err(err)?;
         let num = |k: &str| props.iter().find(|(n, _)| n == k).and_then(|(_, v)| v.parse().ok());
@@ -217,9 +245,11 @@ async fn device_info(id: String) -> Result<Info, String> {
 
 fn check_for(id: &str, language: &str, write: bool) -> Result<(mtp::Device, updates::Service, updates::Check), String> {
     let dev = mtp::Device::open(id, write).map_err(err)?;
-    let x = read_xml(&dev)?;
+    let x = read_xml_fresh(&dev, id)?;
     let svc = updates::Service::new(language);
-    let check = updates::Check::run(&svc, &x).map_err(err)?;
+    let mut check = updates::Check::run(&svc, &x).map_err(err)?;
+    // A file that can not be read here leaves its part offered, as before.
+    let _ = garminsync_core::install::mark_present(&dev, &mut check);
     Ok((dev, svc, check))
 }
 
@@ -279,7 +309,7 @@ async fn backup(app: AppHandle, id: String, folder: String, system_only: bool) -
     use garminsync_core::dump;
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
-        let x = read_xml(&dev)?;
+        let x = read_xml(&dev, &id)?;
         let kind = if system_only { "system" } else { "full" };
         let name: String = x.description.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
         let out = PathBuf::from(&folder).join(format!("backup_{name}_{kind}_{}", now()));
@@ -366,7 +396,7 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
     let folders: Vec<PathBuf> = st.settings.lock().unwrap().app_folders.iter().map(PathBuf::from).collect();
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
-        let x = read_xml(&dev)?;
+        let x = read_xml(&dev, &id)?;
         let ciq::Scan { found, stopped } = ciq::scan(&folders, &ciq::Watch { part_number: &x.part_number, description: &x.description });
         let mut prg_files = Vec::new();
         if let Some(a) = dev.find("GARMIN/Apps").map_err(err)? {
@@ -394,7 +424,7 @@ async fn install_app(app: AppHandle, st: State<'_, AppState>, id: String, path: 
     let folders: Vec<PathBuf> = st.settings.lock().unwrap().app_folders.iter().map(PathBuf::from).collect();
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, true).map_err(err)?;
-        let x = read_xml(&dev)?;
+        let x = read_xml(&dev, &id)?;
         let watch = ciq::Watch { part_number: &x.part_number, description: &x.description };
         let f = ciq::scan(&folders, &watch)
             .found
@@ -616,7 +646,7 @@ async fn maps_list(id: String) -> Result<(Vec<garminsync_core::maps::MapFile>, O
     use garminsync_core::maps::{MapFile, header_name};
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, false).map_err(err)?;
-        let x = read_xml(&dev)?;
+        let x = read_xml(&dev, &id)?;
         let g = dev.find("GARMIN").map_err(err)?.ok_or("no GARMIN folder")?;
         let files = dev.children(&g.id).map_err(err)?;
         let gma: Vec<String> = files.iter().filter(|o| o.name.to_ascii_lowercase().ends_with(".gma")).map(|o| o.name.to_ascii_lowercase()).collect();
@@ -677,7 +707,7 @@ async fn map_add(app: AppHandle, id: String, paths: Vec<String>) -> Result<usize
 async fn map_delete(id: String, file_name: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let dev = mtp::Device::open(&id, true).map_err(err)?;
-        let x = read_xml(&dev)?;
+        let x = read_xml(&dev, &id)?;
         if x.parts.iter().any(|p| p.file_name.eq_ignore_ascii_case(&file_name)) {
             return Err(format!("{file_name} is a Garmin map and is managed by Garmin's updates"));
         }
@@ -916,6 +946,7 @@ fn main() {
             let h = app.handle().clone();
             if let Ok(w) = mtp::watch_devices(move || {
                 if let Ok(d) = list_devices(&h) {
+                    xmls().retain(|id, _| d.watches.iter().any(|w| &w.id == id));
                     let _ = h.emit("devices", d);
                 }
             }) {
