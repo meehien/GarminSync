@@ -1,0 +1,54 @@
+// Screenshots of the built UI (ui/dist) against build/ui-mock.js, with
+// Chromium: node build/ui-shots.js <out folder>, after `npm install` in ui/
+// (playwright-core is a dev dependency there). CHROMIUM overrides the browser
+// (default /usr/bin/chromium, as in build/Containerfile).
+const { chromium } = require(require("path").join(__dirname, "..", "ui", "node_modules", "playwright-core"));
+const http = require("http"), fs = require("fs"), path = require("path");
+const root = path.join(__dirname, "..", "ui", "dist");
+const mock = fs.readFileSync(path.join(__dirname, "ui-mock.js"));
+const out = process.argv[2] || ".";
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+const srv = http.createServer((q, r) => {
+  const u = q.url.split("?")[0];
+  if (u === "/mock.js") { r.writeHead(200, { "Content-Type": "text/javascript" }); r.end(mock); return; }
+  const f = path.join(root, u === "/" ? "index.html" : u);
+  fs.readFile(f, (e, d) => {
+    if (e) { r.writeHead(404); r.end(); return; }
+    if (f.endsWith("index.html")) d = Buffer.from(String(d).replace("<head>", '<head><script src="/mock.js"></script>'));
+    r.writeHead(200, { "Content-Type": types[path.extname(f)] || "application/octet-stream" });
+    r.end(d);
+  });
+});
+
+const views = [
+  ["updates", async (p) => { await p.click("text=Check for updates"); await p.waitForSelector("table"); }],
+  ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
+  ["settings", async (p) => { await p.click("aside >> text=Settings"); }],
+  ["garmin-mode", null, true],
+];
+
+srv.listen(0, "127.0.0.1", async () => {
+  const url = `http://127.0.0.1:${srv.address().port}/`;
+  const b = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
+  let failed = 0;
+  for (const [name, setup, garminMode] of views) {
+    const ctx = await b.newContext({ viewport: { width: 1100, height: 720 }, deviceScaleFactor: 1 });
+    const p = await ctx.newPage();
+    const errs = [];
+    p.on("pageerror", (e) => errs.push(e.message));
+    p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
+    if (garminMode) await p.addInitScript(() => { window.GARMIN_MODE = 1; });
+    await p.goto(url);
+    await p.waitForSelector("h1");
+    if (setup) await setup(p);
+    await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await p.screenshot({ path: path.join(out, name + ".png") });
+    console.log(name, errs.length ? "ERRORS: " + errs.join(" | ") : "ok");
+    failed += errs.length > 0;
+    await ctx.close();
+  }
+  await b.close();
+  srv.close();
+  process.exit(failed ? 1 : 0);
+});

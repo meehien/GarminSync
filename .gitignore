@@ -1,0 +1,9 @@
+/target
+# Watch dumps and backups hold personal data: never commit them.
+/dump*/
+/backup*/
+*.fit
+GarminDevice.xml
+/ui/node_modules
+/ui/dist
+/GarminSyncData/

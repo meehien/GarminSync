@@ -1,0 +1,273 @@
+use std::path::PathBuf;
+
+use anyhow::{Result, bail};
+use clap::{Parser, Subcommand};
+use prost::Message;
+use garminsync_core::device_xml::{DeviceXml, Version};
+use garminsync_core::updates::{self, Action, PlanItem};
+
+#[derive(Parser)]
+#[command(name = "GarminSync-cli", version, about = "Update, back up and sync Garmin watches")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// List the MTP devices Windows sees.
+    Devices,
+    /// Ask Garmin's update service what is newer than what the watch has.
+    Check {
+        /// Read GarminDevice.xml from this file instead of the watch.
+        #[arg(long)]
+        xml: Option<PathBuf>,
+        /// Decode a saved reply instead of asking the service (for tests).
+        #[arg(long)]
+        reply: Option<PathBuf>,
+        /// List every part, not only the ones with something to do.
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Download and install every newer part (or only those named).
+    Update {
+        /// Part numbers to install (default: all newer ones).
+        parts: Vec<String>,
+        /// Show what would be done, change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Download offered parts into a folder, MD5 checked, without touching
+    /// the watch (default: the system software).
+    Fetch {
+        /// Output folder (created).
+        out: PathBuf,
+        /// Part numbers (default: the system software, file type Firmware
+        /// whose target is GUPDATE.*).
+        parts: Vec<String>,
+        /// Read GarminDevice.xml from this file instead of the watch.
+        #[arg(long)]
+        xml: Option<PathBuf>,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    /// Copy everything on a device, with all its properties, into a folder.
+    Dump {
+        /// Output folder (created).
+        out: PathBuf,
+        #[arg(long)]
+        device: Option<String>,
+        /// Keep files already copied with the right size (continue a dump).
+        #[arg(long)]
+        resume: bool,
+        /// Only Garmin system parts: firmware, configuration, diagnostics.
+        /// No music, maps, activities or health data.
+        #[arg(long)]
+        system: bool,
+    },
+    /// Write, replace, read back and delete a file in GARMIN/GarminSync-test.
+    WriteTest {
+        #[arg(long)]
+        device: Option<String>,
+    },
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Check { xml: Some(xml), reply, all, .. } => {
+            let dev = DeviceXml::parse(&std::fs::read_to_string(xml)?)?;
+            let r = match reply {
+                Some(p) => updates::Reply::decode(&std::fs::read(p)?[..])?,
+                None => updates::query(&dev, "en_GB")?,
+            };
+            print_plan(&dev, &updates::plan(&dev, &r), all);
+            Ok(())
+        }
+        Cmd::Fetch { out, parts, xml: Some(xml), .. } => fetch(&DeviceXml::parse(&std::fs::read_to_string(xml)?)?, &parts, &out),
+        cmd => run(cmd),
+    }
+}
+
+/// Downloads the chosen parts with their metadata entries into `out`, under
+/// their target paths on the watch, and writes what was fetched to fetch.json.
+fn fetch(dev: &DeviceXml, parts: &[String], out: &std::path::Path) -> Result<()> {
+    use std::io::Write;
+    let reply = updates::query(dev, "en_GB")?;
+    let want = |u: &updates::UpdateInfo| {
+        let base = u.part_number.trim_end_matches("-META");
+        if parts.is_empty() {
+            let main = reply.updates.iter().find(|m| m.part_number == base);
+            main.is_some_and(|m| m.file_type == "Firmware" && m.target().1.to_ascii_uppercase().starts_with("GUPDATE."))
+        } else {
+            parts.iter().any(|p| p.eq_ignore_ascii_case(base))
+        }
+    };
+    let mut got = Vec::new();
+    for u in reply.updates.iter().filter(|u| want(u)) {
+        let (dir, name) = u.target();
+        for f in &u.files {
+            let local = garminsync_core::cache::fetch(f, &mut |n, t| {
+                print!("\r{} {:.1}/{:.1} MB", u.part_number, n as f64 / 1e6, t as f64 / 1e6);
+                let _ = std::io::stdout().flush();
+            })?;
+            println!();
+            let d = out.join(&dir);
+            std::fs::create_dir_all(&d)?;
+            std::fs::copy(&local, d.join(&name))?;
+            got.push(serde_json::json!({"part": u.part_number, "version": u.version, "description": u.description,
+                "type": u.file_type, "target": format!("{dir}/{name}"), "url": f.url, "md5": f.md5, "size": f.size,
+                "changelog": u.changelog, "license": u.license_url}));
+        }
+    }
+    if got.is_empty() {
+        bail!("nothing matched");
+    }
+    std::fs::write(out.join("fetch.json"), serde_json::to_vec_pretty(&got)?)?;
+    println!("{} files into {}", got.len(), out.display());
+    Ok(())
+}
+
+fn ver(v: &Option<Version>) -> String {
+    v.as_ref().map(|v| v.to_string()).unwrap_or_else(|| "-".into())
+}
+
+fn print_plan(dev: &DeviceXml, plan: &[PlanItem], all: bool) {
+    println!("{} ({}), software {}", dev.description, dev.part_number, dev.software_version);
+    for i in plan.iter().filter(|i| all || i.action == Action::Update) {
+        let size: i64 = i.update.files.iter().map(|f| f.size).sum();
+        println!(
+            "{:?}\t{}\t{} -> {}\t{:.1} MB\t{}",
+            i.action, i.update.part_number, ver(&i.installed), ver(&i.offered), size as f64 / 1e6, i.update.description
+        );
+    }
+    let ups = plan.iter().filter(|i| i.action == Action::Update).count();
+    println!("{} parts offered, {} newer than the watch", plan.len(), ups);
+}
+
+#[cfg(windows)]
+fn pick(device: &Option<String>) -> Result<garminsync_core::mtp::DeviceInfo> {
+    let all = garminsync_core::mtp::devices()?;
+    let mut pick: Vec<_> = all
+        .into_iter()
+        .filter(|d| match device {
+            Some(s) => {
+                let s = s.to_lowercase();
+                d.name.to_lowercase().contains(&s) || d.id.to_lowercase().contains(&s)
+            }
+            None => d.id.to_lowercase().contains("vid_091e"),
+        })
+        .collect();
+    match pick.len() {
+        1 => Ok(pick.remove(0)),
+        0 => bail!("no matching device; `GarminSync devices` lists them"),
+        _ => bail!("several devices match; choose one with --device"),
+    }
+}
+
+#[cfg(windows)]
+fn run(cmd: Cmd) -> Result<()> {
+    use std::io::Write;
+    use garminsync_core::{dump, mtp};
+
+    let read_xml = |dev: &mtp::Device| -> Result<DeviceXml> {
+        DeviceXml::parse(&String::from_utf8(dev.read_path("GARMIN/GarminDevice.xml")?)?)
+    };
+    match cmd {
+        Cmd::Devices => {
+            for d in mtp::devices()? {
+                println!("{}\t{}", d.name, d.id);
+            }
+        }
+        Cmd::Check { reply, all, device, .. } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            let x = read_xml(&dev)?;
+            let r = match reply {
+                Some(p) => updates::Reply::decode(&std::fs::read(p)?[..])?,
+                None => updates::query(&x, "en_GB")?,
+            };
+            print_plan(&x, &updates::plan(&x, &r), all);
+        }
+        Cmd::Update { parts, dry_run, device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, !dry_run)?;
+            let x = read_xml(&dev)?;
+            let plan = updates::plan(&x, &updates::query(&x, "en_GB")?);
+            let todo: Vec<_> = plan
+                .iter()
+                .filter(|i| i.action == Action::Update)
+                .filter(|i| {
+                    parts.is_empty()
+                        || parts.iter().any(|p| i.update.part_number.trim_end_matches("-META").eq_ignore_ascii_case(p))
+                })
+                .collect();
+            if todo.is_empty() {
+                println!("{}: nothing to update", x.description);
+                return Ok(());
+            }
+            for i in &todo {
+                let (dir, name) = i.update.target();
+                println!("{} {} -> {}: {}/{}", i.update.part_number, ver(&i.installed), ver(&i.offered), dir, name);
+            }
+            if !dry_run {
+                use garminsync_core::install::{Progress, install};
+                install(&dev, &todo, &mut |p| {
+                    match p {
+                        Progress::Download { part, done, total } => print!("\r{part}: download {:.1}/{:.1} MB   ", done as f64 / 1e6, total as f64 / 1e6),
+                        Progress::Transfer { part, done, total } => print!("\r{part}: to watch {:.1}/{:.1} MB   ", done as f64 / 1e6, total as f64 / 1e6),
+                        Progress::Installed { part } => println!("\r{part}: installed                    "),
+                    }
+                    let _ = std::io::stdout().flush();
+                })?;
+            }
+            if !dry_run {
+                println!("Done. Disconnect the watch: it installs system software on its own after that.");
+            }
+        }
+        Cmd::Fetch { out, parts, device, .. } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, false)?;
+            fetch(&read_xml(&dev)?, &parts, &out)?;
+        }
+        Cmd::Dump { out, device, resume, system } => {
+            let d = pick(&device)?;
+            let dev = mtp::Device::open(&d.id, false)?;
+            std::fs::create_dir_all(&out)?;
+            let mut logf = std::fs::OpenOptions::new().create(true).append(true).open(out.join("dump.log"))?;
+            let mut log = |s: &str| {
+                println!("{s}");
+                let _ = std::io::stdout().flush();
+                let _ = writeln!(logf, "{s}");
+            };
+            dump::dump(&dev, &out, &dump::Options { skip_existing: resume, system_only: system }, &mut log)?;
+        }
+        Cmd::WriteTest { device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            let dir = "GARMIN/GarminSync-test";
+            let a = b"GarminSync write test, first version\r\n".to_vec();
+            let b = b"GarminSync write test, second version (replaced)\r\n".to_vec();
+            dev.replace_file(dir, "hello.txt", a.len() as u64, &mut &a[..], &mut |_| {})?;
+            let back = dev.read_path(&format!("{dir}/hello.txt"))?;
+            println!("write: {}", if back == a { "ok" } else { "MISMATCH" });
+            dev.replace_file(dir, "hello.txt", b.len() as u64, &mut &b[..], &mut |_| {})?;
+            let back = dev.read_path(&format!("{dir}/hello.txt"))?;
+            println!("replace: {}", if back == b { "ok" } else { "MISMATCH" });
+            let folder = dev.find(dir)?.expect("test folder");
+            let left: Vec<String> = dev.children(&folder.id)?.into_iter().map(|o| o.name).collect();
+            println!("folder holds: {left:?}");
+            for o in dev.children(&folder.id)? {
+                dev.delete(&o.id)?;
+            }
+            dev.delete(&folder.id)?;
+            println!("cleanup: {}", if dev.find(dir)?.is_none() { "ok" } else { "FOLDER STILL THERE" });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn run(_cmd: Cmd) -> Result<()> {
+    bail!("this build has no device access: use the Windows build, or `check --xml`")
+}

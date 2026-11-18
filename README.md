@@ -1,0 +1,78 @@
+# GarminSync
+
+GarminSync is an open source replacement for Garmin Express on Windows which updates Garmin watches over USB (the system software and the content packs Garmin ships with it) and backs them up. It runs as a portable app so it does not need an installer or an account.
+
+I wrote it for a fenix 6 Pro and a fenix 9 Pro, however other watches that connect over MTP should work as well since Garmin uses the same update service and the same file layout for all of them.
+
+## What it does
+
+- Checks Garmin's update service for every part the watch has installed (system software, sub-chip firmware, voice and text packs, fonts, speech models etc.) and installs the ones that are newer.
+- Backs up the watch: either only Garmin's own files (settings, logs, update metadata) or everything on it.
+- Downloads firmware packages without touching the watch, e.g. to keep a copy of a version.
+- Shows the watches as soon as Windows sees them (no polling).
+
+Activity sync with Garmin Connect and map updates are not there yet as they need a Garmin account and a different service.
+
+## How it works
+
+Garmin Express sends the watch's own `GARMIN/GarminDevice.xml` to Garmin's update service and gets back the list of parts the service has for that watch. The request is a protobuf message posted to `omt.garmin.com` (`SoftwareUpdateService/GetAllUnitSoftwareUpdates`) and needs no account, which means anyone can check what is available for a given watch. Each entry in the reply has the part number, the version, the path on the watch, the download URL and its MD5. GarminSync does the same request and compares the versions part by part with the ones in `GarminDevice.xml` because the service sometimes has an older version than the watch (e.g. `MusclMap.fit` is 3.02 on my fenix 9 Pro and 3.01 on the server), so a part is only installed if the service has a newer version. The downloads come straight from Garmin's servers, as with Express, and are checked against the MD5 before they go on the watch.
+
+The watch itself is reached through Windows Portable Devices (WPD), i.e. the MTP stack that comes with Windows, so no driver is needed. A new file is first written under a temporary name and only then replaces the old one in order to leave the old file in place if a transfer fails half way. System software is installed by the watch itself after it is disconnected.
+
+If the watch's USB mode is set to Garmin it does not show up as an MTP device, and on the fenix 9 the PC can not switch it to MTP (Express can not do it either and logs that the device does not support remounting). GarminSync therefore asks you to accept the MTP prompt on the watch or to set Settings > System > USB Mode to MTP.
+
+## Portable
+
+GarminSync keeps its settings, the download cache and the WebView2 profile of its window in a `GarminSyncData` folder next to the program and writes nothing to `%APPDATA%` or `%LOCALAPPDATA%`, so copying the folder moves the app with its settings. If `GarminSyncData` can not be written (for example on a read-only drive) the app says so instead of writing somewhere else.
+
+The folder has:
+
+| File | What it is |
+|---|---|
+| `GarminSync.exe` | the app |
+| `GarminSync-cli.exe` | the same functions from the command line |
+| `WebView2Loader.dll` | loads the WebView2 runtime that comes with Windows 10 and 11 |
+
+## Command line
+
+```
+GarminSync-cli devices                     list the MTP devices
+GarminSync-cli check [--all]               what is newer on Garmin's servers
+GarminSync-cli update [PART...] [--dry-run]   download and install newer parts
+GarminSync-cli fetch OUT [PART...]         download parts into a folder, watch untouched
+GarminSync-cli dump OUT [--system] [--resume]   copy the watch with every file's properties
+GarminSync-cli write-test                  write, replace and delete a file in GARMIN/GarminSync-test
+```
+
+`check` and `fetch` also take `--xml FILE` so they work from a saved `GarminDevice.xml` without a watch (and on Linux).
+
+## Building
+
+The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`). `build/Containerfile` has everything needed (Rust, MinGW, Node and Chromium):
+
+```
+podman build -t garminsync-build -f build/Containerfile build
+podman run --rm -v "$PWD":/src garminsync-build sh -c '
+  cd ui && npm install && npm run build && cd .. &&
+  cargo test && cargo build --release --target x86_64-pc-windows-gnu --workspace'
+```
+
+The binaries end up in `$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release` (`/target` in the container). `node build/ui-shots.js OUT` takes screenshots of the UI against a mocked backend (`build/ui-mock.js`) and fails on any error in the page. `python3 build/make-icon.py` draws the icon.
+
+Layout:
+
+| Path | What it is |
+|---|---|
+| `crates/core` | device access (WPD), `GarminDevice.xml`, the update service, downloads, install, backup |
+| `crates/cli` | `GarminSync-cli` |
+| `crates/app` | the Tauri app (Windows only) |
+| `ui` | the app's interface (Svelte) |
+| `build` | build container, icon and UI checks |
+
+## Notes
+
+GarminSync is not made by or affiliated with Garmin. The firmware and content packs are downloaded from Garmin's servers by each user, in the same way Express does it, so none of them are part of this repository. Backups and dumps hold personal data, the `.gitignore` keeps them out of the repository.
+
+## Licence
+
+GPL-3.0-or-later.

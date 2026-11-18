@@ -1,0 +1,10 @@
+# Build environment for GarminSync: the Windows exe is cross-compiled with
+# MinGW (x86_64-pc-windows-gnu); the UI is built with Node and checked in
+# Chromium (build/ui-shots.js).
+FROM docker.io/library/rust:1-slim-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nodejs npm chromium fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup target add x86_64-pc-windows-gnu
+ENV CARGO_TARGET_DIR=/target
+WORKDIR /src
