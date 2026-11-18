@@ -449,9 +449,9 @@
     scanApps();
   }
 
-  // Removing an app or a watch face removes the app; a glance (also that of
-  // a Connect IQ app) is only taken out of the glance loop and can be added
-  // back, the app stays.
+  // Removing an app, a watch face or a music provider removes the app; a
+  // glance (also that of a Connect IQ app) is only taken out of the glance
+  // loop and can be shown again, the app stays.
   const removesApp = (e) => e.ciq && e.kind !== 2;
   async function entryAction(e) {
     if (removesApp(e)) {
@@ -1034,7 +1034,6 @@
               </div>
               {#if apps.pending_removal.includes(e.uuid)}<span class="chip warn">removed when disconnected</span>
               {:else if pendingMenu(e)}<span class="chip warn">{e.kind === 2 ? (pendingMenu(e)[2] ? "shown" : "hidden") : pendingMenu(e)[2] ? "added" : "taken out"} when disconnected</span>
-              {:else if e.kind === 7}<button class="btn" disabled title="Music providers are removed on the watch">Remove</button>
               {:else if e.uuid === CIQ_STORE}<button class="btn" disabled title="Garmin Express does not remove the Connect IQ Store either">Remove</button>
               {:else if removesApp(e)}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title="Removes the app from the watch">Remove</button>
               {:else if e.in_menu}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title={e.kind === 2 ? "Takes it out of the glance loop; the app stays and the glance can be shown again" : "Takes it out of the watch's menu; it can be added again"}>{e.kind === 2 ? "Hide" : "Remove"}</button>

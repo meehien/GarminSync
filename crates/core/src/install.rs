@@ -265,6 +265,38 @@ pub fn update_apps(
     Ok(written)
 }
 
+/// The folders an app's program file can be in: those of the IQ data types
+/// of GarminDevice.xml, and GARMIN/Apps for a copy not installed yet.
+fn app_dirs(xml: &crate::device_xml::DeviceXml) -> Vec<(String, String)> {
+    let mut dirs: Vec<(String, String)> = xml
+        .data_types
+        .iter()
+        .filter(|t| t.name.starts_with("IQ") && t.to_unit() && t.extension.eq_ignore_ascii_case("prg"))
+        .map(|t| (t.path.trim_end_matches('/').to_string(), t.extension.clone()))
+        .collect();
+    dirs.push(("GARMIN/Apps".into(), "prg".into()));
+    dirs.sort_by_key(|(d, _)| d.to_ascii_lowercase());
+    dirs.dedup_by_key(|(d, _)| d.to_ascii_lowercase());
+    dirs
+}
+
+/// Connect IQ apps that OUT.BIN still lists but whose program file is gone:
+/// they were removed and the watch drops them when it is disconnected.
+/// This also covers music providers, which IN.BIN does not list.
+pub fn removed_apps(dev: &Device, xml: &crate::device_xml::DeviceXml, out_bin: &[u8]) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for (dir, _) in app_dirs(xml) {
+        if let Some(d) = dev.find_any(&dir)? {
+            names.extend(dev.all_children(&d)?.into_iter().map(|o| o.name.to_ascii_lowercase()));
+        }
+    }
+    Ok(crate::installed::parse(out_bin)?
+        .into_iter()
+        .filter(|a| !a.file_name.is_empty() && !names.iter().any(|n| n.rsplit_once('.').map(|(s, _)| s) == Some(&a.file_name.to_ascii_lowercase())))
+        .map(|a| a.uuid)
+        .collect())
+}
+
 /// Removes Connect IQ apps the way Express does it: the program file of each
 /// is deleted first, then the request (IN.BIN without them) is written for
 /// the watch to apply when it is disconnected. The watch keeps an app whose
@@ -277,15 +309,7 @@ pub fn remove_apps(dev: &Device, xml: &crate::device_xml::DeviceXml, uuids: &[St
     use crate::installed;
     let out = dev.read_path("GARMIN/Apps/OUT.BIN")?;
     let all = installed::parse(&out)?;
-    let mut dirs: Vec<(String, String)> = xml
-        .data_types
-        .iter()
-        .filter(|t| t.name.starts_with("IQ") && t.to_unit() && t.extension.eq_ignore_ascii_case("prg"))
-        .map(|t| (t.path.trim_end_matches('/').to_string(), t.extension.clone()))
-        .collect();
-    dirs.push(("GARMIN/Apps".into(), "prg".into()));
-    dirs.sort_by_key(|(d, _)| d.to_ascii_lowercase());
-    dirs.dedup_by_key(|(d, _)| d.to_ascii_lowercase());
+    let dirs = app_dirs(xml);
     let mut gone = Vec::new();
     for u in uuids {
         let Some(a) = all.iter().find(|a| a.uuid.eq_ignore_ascii_case(u)) else { bail!("{u} is not installed") };

@@ -655,7 +655,8 @@ struct FileRef {
 async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, String> {
     let folders: Vec<PathBuf> = st.settings.lock().unwrap().app_folders.iter().map(PathBuf::from).collect();
     tauri::async_runtime::spawn_blocking(move || {
-        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        // Read-write: listing the hidden folder of the installed apps needs it.
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
         let x = read_xml(&dev, &id)?;
         let watch = ciq::Watch { part_number: &x.part_number, description: &x.description };
         let mut scan = ciq::scan(&folders, &watch, &ciq::devices(false));
@@ -679,6 +680,16 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
             _ => (Vec::new(), Vec::new()),
         };
         let pending_order = in_bin.as_deref().map(|i| garminsync_core::installed::in_order(i).unwrap_or_default()).unwrap_or_default();
+        // An app whose file is gone is removed at the next disconnect, also
+        // when IN.BIN does not list it (music providers).
+        let mut pending_removal = pending_removal;
+        if let Some(o) = &out_bin {
+            for u in garminsync_core::install::removed_apps(&dev, &x, o).unwrap_or_default() {
+                if !pending_removal.contains(&u) {
+                    pending_removal.push(u);
+                }
+            }
+        }
         let entries = out_bin.as_deref().map(|b| garminsync_core::installed::entries(b).unwrap_or_default()).unwrap_or_default();
         Ok(AppScan { found, stopped, installed, prg_files, pending_removal, entries, pending_menu, pending_order })
     })

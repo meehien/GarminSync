@@ -394,9 +394,6 @@ fn run(cmd: Cmd) -> Result<()> {
                     .iter()
                     .find(|a| a.uuid.eq_ignore_ascii_case(want) || a.name.eq_ignore_ascii_case(want))
                     .ok_or_else(|| anyhow::anyhow!("{want} is not installed"))?;
-                if a.kind == 7 {
-                    bail!("{} is a music provider, which this way can not remove", a.name);
-                }
                 uuids.push(a.uuid.clone());
             }
             for f in garminsync_core::install::remove_apps(&dev, &read_xml(&dev)?, &uuids)? {
