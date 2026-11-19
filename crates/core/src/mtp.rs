@@ -423,10 +423,16 @@ impl Device {
     }
 
     /// The folder at a "/" separated path below `root`, created where missing.
+    /// A folder the watch hides (GARMIN/APPS/MEDIA) is found with
+    /// all_children, since creating it again fails with E_FAIL.
     pub fn ensure_dir(&self, root: &str, path: &str) -> Result<String> {
         let mut cur = root.to_string();
         for part in path.split('/').filter(|p| !p.is_empty()) {
-            cur = match self.child(&cur, part)? {
+            let found = match self.child(&cur, part)? {
+                Some(o) => Some(o),
+                None => self.object(&cur).and_then(|o| self.all_children(&o)).ok().and_then(|c| c.into_iter().find(|o| o.name.eq_ignore_ascii_case(part))),
+            };
+            cur = match found {
                 Some(o) if o.is_folder || o.is_functional => o.id,
                 Some(_) => bail!("{path}: {part} is a file"),
                 None => self.create_folder(&cur, part)?,
