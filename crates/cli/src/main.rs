@@ -105,6 +105,17 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
+    /// Measure writing to the watch: a test file of `mb` MiB at the storage
+    /// root, once per chunk size (KiB; 0 = the driver's optimal size), deleted
+    /// after each run.
+    BenchWrite {
+        #[arg(long, default_value_t = 64)]
+        mb: u64,
+        #[arg(long, value_delimiter = ',', default_value = "0,64,256,1024,4096")]
+        chunks: Vec<usize>,
+        #[arg(long)]
+        device: Option<String>,
+    },
     /// Put the watch's apps, glances and activities back into the order of an
     /// OUT.BIN from a backup (GARMIN/Apps/OUT.BIN); applied on disconnect.
     RestoreOrder {
@@ -409,6 +420,24 @@ fn run(cmd: Cmd) -> Result<()> {
             let dev = mtp::Device::open(&pick(&device)?.id, true)?;
             dev.replace_file(dir, name, bytes.len() as u64, &mut &bytes[..], &mut |_| {})?;
             println!("{dir}/{name} ({} bytes)", bytes.len());
+        }
+        Cmd::BenchWrite { mb, chunks, device } => {
+            let dev = mtp::Device::open(&pick(&device)?.id, true)?;
+            let root = dev.storage()?.id;
+            let size = mb << 20;
+            let data: Vec<u8> = (0..size).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+            let name = "GarminSync-bench.bin";
+            for c in chunks {
+                if let Some(o) = dev.child(&root, name)? {
+                    dev.delete(&o.id)?;
+                }
+                let t = std::time::Instant::now();
+                let (id, optimal) = dev.write_file_with(&root, name, size, &mut &data[..], &mut |_| {}, (c > 0).then_some(c << 10))?;
+                let s = t.elapsed().as_secs_f64();
+                dev.delete(&id)?;
+                let used = if c > 0 { format!("{c} KiB") } else { "optimal".to_string() };
+                println!("chunk {used}: {mb} MiB in {s:.1} s = {:.1} MB/s (driver optimal {} KiB)", size as f64 / s / 1e6, optimal >> 10);
+            }
         }
         Cmd::RestoreOrder { out_bin, device } => {
             let reference = std::fs::read(&out_bin)?;

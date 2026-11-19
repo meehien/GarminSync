@@ -465,6 +465,21 @@ impl Device {
         r: &mut dyn Read,
         progress: &mut dyn FnMut(u64),
     ) -> Result<String> {
+        Ok(self.write_file_with(parent, name, size, r, progress, None)?.0)
+    }
+
+    /// write_file with the size of each Write given (`chunk`, else the
+    /// driver's optimal size within 64 KiB to 4 MiB); also returns the
+    /// driver's optimal size, for measuring.
+    pub fn write_file_with(
+        &self,
+        parent: &str,
+        name: &str,
+        size: u64,
+        r: &mut dyn Read,
+        progress: &mut dyn FnMut(u64),
+        chunk: Option<usize>,
+    ) -> Result<(String, u32)> {
         unsafe {
             let v: IPortableDeviceValues = CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER)?;
             v.SetStringValue(&WPD_OBJECT_PARENT_ID, &HSTRING::from(parent))?;
@@ -479,7 +494,7 @@ impl Device {
                 .CreateObjectWithPropertiesAndData(&v, &mut stream, &mut optimal, std::ptr::null_mut())
                 .with_context(|| format!("create {name}"))?;
             let stream = stream.ok_or_else(|| anyhow!("no stream"))?;
-            let mut buf = vec![0u8; (optimal as usize).clamp(64 * 1024, 4 * 1024 * 1024)];
+            let mut buf = vec![0u8; chunk.unwrap_or((optimal as usize).clamp(64 * 1024, 4 * 1024 * 1024))];
             let mut total = 0u64;
             loop {
                 let n = r.read(&mut buf)?;
@@ -501,7 +516,7 @@ impl Device {
             }
             stream.Commit(STGC_DEFAULT).with_context(|| format!("finish {name}"))?;
             let ds: IPortableDeviceDataStream = stream.cast()?;
-            Ok(take_pwstr(ds.GetObjectID().with_context(|| format!("id of {name}"))?))
+            Ok((take_pwstr(ds.GetObjectID().with_context(|| format!("id of {name}"))?), optimal))
         }
     }
 

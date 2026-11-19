@@ -53,3 +53,4 @@ One row per feature, with the issue and branch it came from.
 | Maps of Garmin's older map service (LegacyRmu, or UniversalDetect without PreProgrammedNamedMaps): updates listed in Updates and Maps, installed as Express does (download, activate, delete the replaced files, write map, additions, unlocks, .express) | done; Garmin Ski Map 2026.20 installed on the fenix 6 Pro Solar | #41 | feat/41-legacy-maps |
 | One progress bar for the whole install (files added up per phase, item i of n in the status bar) | done in the UI mock (view progress) | #42 | fix/42-install-progress |
 | Watches can be removed from the list (x on each card, asked first); a connected one stays off until it is plugged in again | done in the UI mock (view forget) | #43 | feat/43-forget-watch |
+| `GarminSync-cli bench-write`: write speed to the watch per Write size | done; fenix 6 Pro Solar 9.4 MB/s for 64 KiB to 4 MiB alike (the watch's limit) | #44 | fix/44-write-speed |
