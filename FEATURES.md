@@ -13,7 +13,7 @@ One row per feature, with the issue and branch it came from.
 | New layout: narrow frameless window (VS Code Dark Modern), watches on top, Overview tiles and tabs, status bar with output panel | done, screenshots at 520x820; desktop check pending | #3 | feat/3-layout |
 | Connect IQ apps from folders (.prg, .iq), fit for the watch, install into GARMIN/Apps | done; installed ClassicAnalog.prg on a fenix 9 Pro | #4 | feat/3-layout |
 | One watch session at a time (named mutex), no ERROR_BUSY when the app reads the watch for several things at once | done, 9 of 9 parallel reads on a fenix 9 Pro | #5 | fix/5-device-busy |
-| Window opens on the monitor with the cursor, at its last place on its monitor (kept in settings.json) | done; desktop check pending | #6 | feat/6-window-place |
+| Window opens on the monitor with the cursor, at its last place on its monitor (kept in settings.json) | done, confirmed on the desktop | #6 | feat/6-window-place |
 | Apps installed on the watch (from GARMIN/Apps/OUT.BIN) | done, tested with a fenix 9 Pro's OUT.BIN | #7 | feat/7-device-content |
 | Remove installed Connect IQ apps (keep list in GARMIN/Apps/IN.BIN) | done; same 227 entries as Express's IN.BIN for one removal, watch removed the app | #10 | feat/10-remove-apps |
 | The watch's whole app list as in Express; built-ins taken out of the menus or put back; cancel pending changes | done; same IN.BIN entries as Express for Nutrition; desktop check pending | #11 | feat/11-full-app-list |
@@ -26,10 +26,10 @@ One row per feature, with the issue and branch it came from.
 | App icon in the spirit of Garmin's delta, settings cog | done | #8 | feat/7-device-content |
 | `GarminSync-cli put FILE DIR`: any file into a folder on the watch, safe replace (e.g. an app's settings into GARMIN/Apps/SETTINGS) | done; put, replace, read back and delete tested on a fenix 9 Pro | #12 | feat/12-put |
 | Garmin's service keys in Settings (garmin-keys.json in GarminSyncData), imported from an installed Garmin Express or typed in; `GarminSync-cli import-keys`, `keys` | done; import checked with Express 7.29.1 | #17 | feat/17-garmin-keys |
-| One Updates tab: software (device-software/v1/updates) and universal maps (update, add, reinstall with activation and unlocks); the CLI `check`/`update` the same | done; check verified live for a fenix 9 Pro (3 Etyp updates, 18 maps to add, 11 installed); no map install run yet | #18 | feat/18-updates-tab |
+| One Updates tab: software (device-software/v1/updates) and universal maps (update, add, reinstall with activation and unlocks); the CLI `check`/`update` the same | done; check verified live for a fenix 9 Pro (3 Etyp updates, 18 maps to add, 11 installed); Etyp updates and a map installed on the fenix 9 Pro | #18 | feat/18-updates-tab |
 | No filter box in the title bar (the lists are short) | done | #19 | fix/19-filter-box |
 | After an install or map removal the item shows "applied at disconnect" (the watch updates GarminDevice.xml only then); Apps badges count app updates only; errors name the action and the WPD step | done | #20 | fix/20-install-state |
-| Maps tab: Garmin maps with update and remove (removable ones only, as Express), maps to add, own .img files | done in the UI mock; remove and install not run on the watch yet | #21 | fix/20-install-state |
+| Maps tab: Garmin maps with update and remove (removable ones only, as Express), maps to add, own .img files | done; maps installed and removed on the fenix 9 Pro | #21 | fix/20-install-state |
 | GarminDevice.xml read once per connection (the watch rewrites it after connect, a read during that fails); parts the XML leaves out count as current when the file on the watch has Garmin's size and MD5 | done; check with the short XML gives 0 updates on a fenix 9 Pro | #22 | fix/22-device-xml |
 | Garmin sign-in in its own window (SSO ticket -> Connect OAuth1 token, DPAPI in GarminSyncData); Connect IQ store app updates through the device message queue; registration asked each time | sign-in works (ticket from sso.garmin.com/sso/embed); app update not run yet | #23 | feat/23-sign-in |
 | Map details: type, region, version, size, files, data source, coverage picture (cached) | done in the UI mock | #24 | feat/23-sign-in |
