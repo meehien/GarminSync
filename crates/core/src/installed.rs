@@ -224,16 +224,16 @@ fn keep_list_of_out(out_bin: &[u8]) -> Result<Vec<Keep>> {
     Ok(out)
 }
 
-/// A change for IN.BIN: uninstall a Connect IQ app (all its entries), put
-/// an entry into the watch's menus or take it out, or set the order of the
-/// entries of one kind (apps 1, glances 2, activities 8) in the menus. The
-/// watch shows a menu in the order of IN.BIN.
+/// A change for IN.BIN: uninstall a Connect IQ app (all its entries), or
+/// put an entry into the watch's menus or take it out. The order is not set
+/// here: the watch keeps it in its own settings, with Settings in it, which
+/// OUT.BIN does not list. Garmin Connect changes it there over Bluetooth
+/// (the watch's real-time settings); an IN.BIN in another order replaces it.
 #[derive(Debug, Clone, serde::Deserialize, PartialEq)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Change {
     Uninstall { uuid: String },
     Menu { uuid: String, kind: u64, in_menu: bool },
-    Order { kind: u64, uuids: Vec<String> },
 }
 
 /// IN.BIN with these changes, keeping every other entry as it is and in the
@@ -249,20 +249,6 @@ pub fn change_request(out_bin: &[u8], pending: Option<&[u8]>, changes: &[Change]
         if let Change::Uninstall { uuid } = c {
             if !ciq.iter().any(|u| u.eq_ignore_ascii_case(uuid)) {
                 bail!("{uuid} is not a Connect IQ app: Garmin's own apps can only be taken out of the menus");
-            }
-        }
-    }
-    // An order change puts the named entries of its kind, in the order given,
-    // into the places those entries have now; every other entry stays where it is.
-    let mut base = base;
-    for c in changes {
-        if let Change::Order { kind, uuids } = c {
-            let named = |k: &Keep| k.1 == *kind && uuids.iter().any(|u| u.eq_ignore_ascii_case(&hex::encode(&k.0)));
-            let slots: Vec<usize> = base.iter().enumerate().filter(|(_, k)| named(k)).map(|(i, _)| i).collect();
-            let mut moved: Vec<Keep> = slots.iter().map(|&i| base[i].clone()).collect();
-            moved.sort_by_key(|k| uuids.iter().position(|u| u.eq_ignore_ascii_case(&hex::encode(&k.0))));
-            for (slot, k) in slots.into_iter().zip(moved) {
-                base[slot] = k;
             }
         }
     }
@@ -344,12 +330,6 @@ pub fn order_like(out_bin: &[u8], reference_out: &[u8]) -> Result<Vec<u8>> {
 pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]) -> Result<Vec<u8>> {
     let changes: Vec<Change> = remove.iter().map(|u| Change::Uninstall { uuid: u.clone() }).collect();
     change_request(out_bin, pending, &changes)
-}
-
-/// The order of the entries in an IN.BIN, as (uuid hex, kind): the order
-/// the watch's menus get when it is disconnected.
-pub fn in_order(in_bin: &[u8]) -> Result<Vec<(String, u64)>> {
-    Ok(keep_list_of_in(in_bin)?.into_iter().map(|k| (hex::encode(&k.0), k.1)).collect())
 }
 
 /// What an IN.BIN on the watch will change when the watch is disconnected:
@@ -469,26 +449,6 @@ mod tests {
         let k = keep_list_of_in(&order_like(&now, &before).unwrap()).unwrap();
         // Kinds keep their sequence; glances follow the reference, the new one last.
         assert_eq!(k.iter().map(|k| (k.0[15], k.1)).collect::<Vec<_>>(), vec![(1, 1), (2, 2), (3, 2), (4, 2)]);
-    }
-
-    #[test]
-    fn order_change_moves_only_the_named_entries() {
-        let g = |n: u8| {
-            let mut u = [0u8; 16];
-            u[..4].copy_from_slice(&[0xc0, 0xff, 0xee, 0x15]);
-            u[15] = n;
-            u
-        };
-        let mut list = vec![0x08, 0x01, 0x10, 0x1c];
-        // Apps 1 2 3 4 (3 is not in the menu but still listed), then glance 5.
-        for (n, kind) in [(1, 1), (2, 1), (3, 1), (4, 1), (5, 2)] {
-            list.extend(entry(g(n), kind, "x ", ""));
-        }
-        let out = field(3, &field(2, &list));
-        let order = Change::Order { kind: 1, uuids: vec![hex::encode(g(4)), hex::encode(g(1)), hex::encode(g(2))] };
-        let k = keep_list_of_in(&change_request(&out, None, &[order]).unwrap()).unwrap();
-        // 4 1 2 take the places of 1 2 4; 3 and the glance stay where they are.
-        assert_eq!(k.iter().map(|k| (k.0[15], k.1)).collect::<Vec<_>>(), vec![(4, 1), (1, 1), (3, 1), (2, 1), (5, 2)]);
     }
 
     #[test]

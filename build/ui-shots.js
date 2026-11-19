@@ -25,21 +25,10 @@ const views = [
   ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
   ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
   ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show what can be reinstalled"); await p.waitForSelector("text=TopoActive Central Europe"); }],
-  ["apps-drag", async (p) => {
-    await p.click("nav >> text=Apps"); await p.waitForSelector("text=ECG App");
-    const row = (n) => p.locator(".row[data-kind='1']", { hasText: n }).first();
-    await row("Weather").scrollIntoViewIfNeeded();
-    // Weather the app is the second app in the menu; it is dragged above ECG App.
-    const h = await row("Weather").locator(".handle").boundingBox(), t = await row("ECG App").boundingBox();
-    await p.mouse.move(h.x + 5, h.y + 5); await p.mouse.down();
-    await p.mouse.move(h.x + 5, t.y + 4, { steps: 8 });
-    const names = await p.$$eval(".row[data-kind='1'] .t", (ts) => ts.map((t) => t.textContent));
-    if (names[0] !== "Weather") throw new Error("drag did not move the row: " + names.join(", "));
-  }],
   ["apps-hidden", async (p) => {
     await p.click("nav >> text=Apps"); await p.waitForSelector("text=ECG App");
-    // The Connect IQ Store is not in the app drawer: it is listed apart, with Add, and has no handle.
-    if (await p.locator(".row[data-drag]", { hasText: "Connect IQ Store" }).count()) throw new Error("Connect IQ Store is in the drag list");
+    // The Connect IQ Store is not in the app drawer: it is listed apart, under the fold, with Add.
+    if (await p.locator(".row", { hasText: "Connect IQ Store" }).count()) throw new Error("Connect IQ Store is in the menu list");
     await p.click("text=Not in the menus"); await p.locator(".row", { hasText: "Connect IQ Store" }).locator("text=Add").scrollIntoViewIfNeeded();
   }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],

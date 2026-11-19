@@ -638,9 +638,6 @@ struct AppScan {
     entries: Vec<garminsync_core::installed::Entry>,
     /// (uuid, kind, in_menu) that an IN.BIN on the watch changes.
     pending_menu: Vec<(String, u64, bool)>,
-    /// The order of a waiting IN.BIN as (uuid, kind): the menus' order after
-    /// the next disconnect. Empty when nothing waits.
-    pending_order: Vec<(String, u64)>,
 }
 
 #[derive(Serialize, Clone)]
@@ -679,7 +676,6 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
             (Some(o), Some(i)) => garminsync_core::installed::pending_changes(o, i).unwrap_or_default(),
             _ => (Vec::new(), Vec::new()),
         };
-        let pending_order = in_bin.as_deref().map(|i| garminsync_core::installed::in_order(i).unwrap_or_default()).unwrap_or_default();
         // An app whose file is gone is removed at the next disconnect, also
         // when IN.BIN does not list it (music providers).
         let mut pending_removal = pending_removal;
@@ -691,7 +687,7 @@ async fn scan_apps(st: State<'_, AppState>, id: String) -> Result<AppScan, Strin
             }
         }
         let entries = out_bin.as_deref().map(|b| garminsync_core::installed::entries(b).unwrap_or_default()).unwrap_or_default();
-        Ok(AppScan { found, stopped, installed, prg_files, pending_removal, entries, pending_menu, pending_order })
+        Ok(AppScan { found, stopped, installed, prg_files, pending_removal, entries, pending_menu })
     })
     .await
     .map_err(err)?
