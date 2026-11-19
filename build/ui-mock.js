@@ -11,7 +11,7 @@ const mockDevices = () => ({
 const progressHandlers = [];
 window.mockEmit = (payload) => progressHandlers.forEach((h) => cbs[h]?.({ event: "progress", id: 0, payload }));
 const offer = (o) => ({ map: false, installed: null, notes: [], target: "", needed_by: [], missing: false, shares_with: [], removable: !!o.map, key: o.map ? `map:${o.part}` : o.part, ...o });
-const updateList = { maps: "universal", apps_note: "", auto_repair: [], apps_checked: 6, offers: [
+const updateList = { maps: "universal", registered: false, apps_note: "", auto_repair: [], apps_checked: 6, offers: [
   offer({ part: "006-V4955-00", name: "fenix 9 Pro Solar, 47mm - System Software Bundle", installed: "6.74", offered: "6.80", action: "Update", size: 78726701, target: "Garmin/GUPDATE.GSP" }),
   offer({ part: "006-DA699-00", name: "Etyp DA69900.sid", offered: "2.70", action: "Update", size: 1735829, target: "Garmin/SID/DA69900.sid", needed_by: ["TopoActive Central Europe", "TopoActive Western Europe", "TopoActive Eastern Europe", "TopoActive North Africa"], missing: true }),
   offer({ part: "006-D7672-14", map: true, name: "Garmin Ski Map", installed: "26.20", offered: "2026.30", action: "Update", size: 43700000, target: "Garmin/gmapski.img" }),

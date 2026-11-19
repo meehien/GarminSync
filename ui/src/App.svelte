@@ -72,7 +72,12 @@
   let garminMaps = $derived(upd ? upd.offers.filter((o) => o.map && (o.action === "Update" || o.action === "Reinstall")) : []);
   let newMaps = $derived(upd ? upd.offers.filter((o) => o.action === "Available") : []);
   let reinstalls = $derived(upd ? upd.offers.filter((o) => o.action === "Reinstall").sort((a, b) => b.map - a.map) : []);
-  let downloadSize = $derived(updatesOnly.reduce((a, o) => a + o.size, 0));
+  // Connect IQ updates come through Garmin Connect, which needs the watch
+  // registered; Install all leaves them out while it is not, and their own
+  // button asks to register first. Nothing else needs a registration.
+  const needsReg = (o) => o.key.startsWith("app:") && upd?.registered === false;
+  let installAll = $derived(updatesOnly.filter((o) => !needsReg(o)));
+  let downloadSize = $derived(installAll.reduce((a, o) => a + o.size, 0));
   let fitting = $derived(apps ? apps.found.filter((f) => f.fit === "exact") : []);
   let shownApps = $derived(apps ? apps.found : []);
   let tracks = $derived(music ? music.tracks : []);
@@ -973,7 +978,7 @@
             <h2>Updates{#if upd}&nbsp;·&nbsp;{updatesOnly.length}{/if}</h2>
             <div class="actions">
               <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
-              {#if updatesOnly.length}<button class="btn primary" disabled={!!busy} onclick={() => installOffers(updatesOnly)}>Install all · {fmtSize(downloadSize)}</button>{/if}
+              {#if installAll.length}<button class="btn primary" disabled={!!busy} onclick={() => installOffers(installAll)}>Install all · {fmtSize(downloadSize)}</button>{/if}
             </div>
           </div>
           {#if upd}
@@ -1297,9 +1302,10 @@
     {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
     {:else}
       {#if o.missing}<span class="chip warn" title="An installed map needs this file and it is not on the watch">missing</span>
+      {:else if needsReg(o)}<span class="chip warn" title="Connect IQ updates come through Garmin Connect, which needs the watch registered to your account">not registered</span>
       {:else}<span class="chip" class:info={o.action === "Update"}>{o.key.startsWith("app:") ? `update to ${o.offered}` : o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>{/if}
       <!-- Each update can be installed on its own; the header installs them all. -->
-      <button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.missing ? "Put back" : o.action === "Reinstall" ? "Reinstall" : "Install"}</button>
+      <button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.missing ? "Put back" : needsReg(o) ? "Register…" : o.action === "Reinstall" ? "Reinstall" : "Install"}</button>
     {/if}
   </div>
 {/snippet}

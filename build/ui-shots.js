@@ -32,6 +32,14 @@ const views = [
     const keys = await p.evaluate(() => window.mockInstalled);
     if (keys.length !== 1) throw new Error("installed " + keys.join(", "));
   }],
+  ["register", async (p) => {
+    // A Connect IQ update of an unregistered watch: Install all leaves it out, its own button asks.
+    await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
+    const all = await p.locator(".sect button.primary").textContent();
+    if (!all.includes("124.2 MB")) throw new Error("Install all: " + all); // 124.3 MB with the app update
+    await p.locator(".list .row", { hasText: "Weather Radar" }).locator("button", { hasText: "Register" }).click();
+    await p.waitForSelector(".dialog:has-text('not registered')");
+  }],
   ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show what can be reinstalled"); await p.waitForSelector("text=TopoActive Central Europe"); }],
   ["apps-hidden", async (p) => {
     await p.click("nav >> text=Apps"); await p.waitForSelector("text=ECG App");

@@ -62,6 +62,9 @@ struct UpdateList {
     /// Why the maps were not checked (the map service's error), empty when
     /// they were.
     maps_note: String,
+    /// Whether the watch is registered in Garmin Connect, which only the
+    /// Connect IQ updates need (None: not asked, as there are none).
+    registered: Option<bool>,
     /// Offers to install without asking: files the installed maps need
     /// that are missing and were not put back before.
     auto_repair: Vec<String>,
@@ -95,7 +98,10 @@ fn store_apps(dev: &mtp::Device) -> Result<Vec<(String, u64, String)>, String> {
 }
 
 /// Newer versions of the watch's store apps, as offers.
-fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<(Vec<updates::Offer>, usize), String> {
+/// The Connect IQ updates of the watch, how many store apps were checked,
+/// and whether the watch is registered to the account (only asked when
+/// there are updates: installing them needs it, checking does not).
+fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<(Vec<updates::Offer>, usize, Option<bool>), String> {
     let conn = connect(lang)?;
     let apps = store_apps(dev)?;
     let list: Vec<(String, u64)> = apps.iter().map(|(u, v, _)| (u.clone(), *v)).collect();
@@ -122,8 +128,9 @@ fn app_offers(dev: &mtp::Device, xml: &DeviceXml, lang: &str) -> Result<(Vec<upd
                 shares_with: vec![],
             })
         })
-        .collect();
-    Ok((offers, apps.len()))
+        .collect::<Vec<_>>();
+    let registered = if offers.is_empty() { None } else { conn.registered(&xml.unit_id).ok() };
+    Ok((offers, apps.len(), registered))
 }
 
 #[derive(Serialize, Clone)]
@@ -377,14 +384,14 @@ async fn check_updates(app: AppHandle, st: State<'_, AppState>, id: String) -> R
             }
             missing.into_iter().filter(|m| !s.auto_repaired.contains(&format!("{unit}{m}"))).collect()
         };
-        let (apps_note, apps_checked) = match app_offers(&dev, &c.xml, &lang) {
-            Ok((a, n)) => {
+        let (apps_note, apps_checked, registered) = match app_offers(&dev, &c.xml, &lang) {
+            Ok((a, n, r)) => {
                 offers.extend(a);
-                (String::new(), n)
+                (String::new(), n, r)
             }
-            Err(e) => (e, 0),
+            Err(e) => (e, 0, None),
         };
-        Ok(UpdateList { offers, maps, apps_note, maps_note: c.map_error.clone().unwrap_or_default(), auto_repair, apps_checked })
+        Ok(UpdateList { offers, maps, apps_note, maps_note: c.map_error.clone().unwrap_or_default(), auto_repair, apps_checked, registered })
     })
     .await
     .map_err(err)?

@@ -60,3 +60,4 @@ One row per feature, with the issue and branch it came from.
 | Delete activities from the watch (one, or all), asked first with how many are not saved; dates with the year when it is not this one | done in the UI mock (view delete-activities); not run on a watch yet | #48 | feat/48-delete-activities |
 | A failing map service leaves the maps out of the check (note in Updates, Maps and the CLI), not the software; watches without map data types are not asked | done; Venu Sq check without the map service | #49 | fix/49-map-service-error |
 | Each update has its own Install (Put back for a missing file, Reinstall), the top button installs all | done in the UI mock (view install-one) | #50 | feat/50-install-one |
+| Registration asked only for Connect IQ updates (their own Register button); Install all leaves them out while the watch is not registered | done in the UI mock (view register) | #51 | fix/51-registration |
