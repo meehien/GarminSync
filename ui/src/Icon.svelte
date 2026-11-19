@@ -17,6 +17,7 @@
     restore: '<rect x="3.5" y="5.5" width="7" height="7"/><path d="M5.5 5.5v-2h7v7h-2"/>',
     close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
     x: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+    trash: '<path d="M2.5 4h11M6 4V2.5h4V4M3.8 4l.7 9.5h7l.7-9.5M6.5 6.5v5M9.5 6.5v5"/>',
     output: '<path d="M2 3.5h12M2 7h8M2 10.5h10M2 14h6"/>',
     sync: '<path d="M2.5 6.5a5.5 5.5 0 0 1 10-2.5M13.5 9.5a5.5 5.5 0 0 1-10 2.5"/><path d="M12.8 1.5v2.8H10M3.2 14.5v-2.8H6"/>',
   };

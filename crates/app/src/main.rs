@@ -1370,6 +1370,29 @@ async fn fit_save(app: AppHandle, id: String) -> Result<(usize, usize), String> 
     .map_err(err)?
 }
 
+/// Deletes activities from the watch (GARMIN/Activity) by file name, e.g.
+/// to make room on the small drive of a Venu Sq. Returns how many went.
+#[tauri::command]
+async fn activities_delete(app: AppHandle, id: String, names: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dev = mtp::Device::open(&id, true).map_err(err)?;
+        let todo: Vec<mtp::Object> = dev
+            .walk("GARMIN/Activity")
+            .map_err(err)?
+            .into_iter()
+            .map(|(_, o)| o)
+            .filter(|o| !o.is_folder && names.iter().any(|n| n.eq_ignore_ascii_case(&o.name)))
+            .collect();
+        for (i, o) in todo.iter().enumerate() {
+            dev.delete(&o.id).map_err(err)?;
+            emit(&app, "activities", "deleted", &o.name, i as u64 + 1, todo.len() as u64, "");
+        }
+        Ok(todo.len())
+    })
+    .await
+    .map_err(err)?
+}
+
 /// Sends courses and workouts (.fit) to the watch; it imports them from
 /// GARMIN/NewFiles when it is disconnected.
 #[tauri::command]
@@ -1507,6 +1530,7 @@ fn main() {
             data_dir,
             forget_watch,
             fit_save,
+            activities_delete,
             get_settings,
             set_backup_folder,
             set_app_folders,

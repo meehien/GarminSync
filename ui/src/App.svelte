@@ -49,7 +49,11 @@
 
   const fmtSize = (b) =>
     b == null ? "" : b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1e3)) + " kB";
-  const fmtDay = (s) => new Date(s * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  // The year only when it is not this one.
+  const fmtDay = (s) => {
+    const d = new Date(s * 1000);
+    return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  };
   const fmtTime = (s) => new Date(s * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const fmtDur = (s) => (s == null ? "" : s >= 3600 ? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")} h` : `${Math.round(s / 60)} min`);
   const fmtKm = (m) => (m == null || m === 0 ? "" : (m / 1000).toFixed(m >= 10000 ? 1 : 2) + " km");
@@ -376,6 +380,25 @@
     const name = devices.watches.find((w) => w.id === selected)?.name ?? "the watch";
     if (!(await askUser(`Put ${n} activit${n === 1 ? "y" : "ies"} from the activity folder on ${name}? These are the ones it does not have; it takes them in when you disconnect it.`, { title: "Restore activities", ok: "Restore" }))) return;
     await restoreActivities(restorable.map((a) => a.name));
+  }
+
+  // Deletes activities from the watch, after saying how many of them the
+  // activity folder does not have.
+  async function deleteActivities(list) {
+    const n = list.length;
+    const unsavedN = list.filter((a) => !a.saved).length;
+    const what = n === 1 ? "this activity" : `${n} activities`;
+    const warn = unsavedN ? ` ${unsavedN === n ? (n === 1 ? "It is" : "They are") : `${unsavedN} of them are`} not saved to the PC, so ${unsavedN === 1 ? "it is" : "they are"} gone for good unless Garmin Connect has ${unsavedN === 1 ? "it" : "them"}.` : " The activity folder keeps the saved copies.";
+    if (!(await askUser(`Delete ${what} from the watch?${warn}`, { title: "Delete activities", ok: "Delete", danger: true }))) return;
+    await job("delete", async () => {
+      const d = await invoke("activities_delete", { id: selected, names: list.map((a) => a.name) });
+      note(`${d} activit${d === 1 ? "y" : "ies"} deleted from the watch`);
+    });
+    loadActivities();
+    // The free space on the watch's card.
+    try {
+      info = await invoke("device_info", { id: selected });
+    } catch {}
   }
 
   async function restoreActivities(names) {
@@ -1178,9 +1201,10 @@
           <div class="sect">
             <h2>{["Activities", activities ? `${onWatch.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
             <div class="actions">
-              {#if notInConnect.length}<button class="btn" disabled={!!busy} onclick={() => uploadActivities(notInConnect.map((a) => a.name))}>Upload {notInConnect.length} to Connect</button>{/if}
-              {#if restorable.length}<button class="btn" disabled={!!busy} onclick={restoreAll} title="Puts every saved activity this watch does not have on it, e.g. from another watch">Restore {restorable.length} to the watch</button>{/if}
-              <button class="btn primary" disabled={!!busy || (activities && !unsaved.length && !!settings.activity_folder)} onclick={() => saveActivities()}>Save new to PC</button>
+              {#if notInConnect.length}<button class="btn" disabled={!!busy} onclick={() => uploadActivities(notInConnect.map((a) => a.name))} title="Uploads the activities Garmin Connect does not have">Upload {notInConnect.length}</button>{/if}
+              {#if restorable.length}<button class="btn" disabled={!!busy} onclick={restoreAll} title="Puts every saved activity this watch does not have on it, e.g. from another watch">Restore {restorable.length}</button>{/if}
+              {#if onWatch.length}<button class="btn" disabled={!!busy} onclick={() => deleteActivities(onWatch)} title="Deletes every activity from the watch">Delete all</button>{/if}
+              <button class="btn primary" disabled={!!busy || (activities && !unsaved.length && !!settings.activity_folder)} onclick={() => saveActivities()} title="Copies the activities the activity folder does not have yet">Save new to PC</button>
             </div>
           </div>
           <div class="list">
@@ -1204,6 +1228,7 @@
                     {#if typeof inConnect[a.name] === "number"}<span class="chip ok" title="Garmin Connect has this activity">in Connect</span>
                     {:else if inConnect[a.name] === null}<button class="btn" disabled={!!busy} onclick={() => uploadActivities([a.name])}>Upload</button>{/if}
                     {#if a.saved}<span class="chip ok">saved</span>{:else}<button class="btn" disabled={!!busy} onclick={() => saveActivities([a.name])}>Save</button>{/if}
+                    <button class="iconbtn" disabled={!!busy} onclick={() => deleteActivities([a])} aria-label="Delete from the watch" title="Delete from the watch"><Icon name="trash" size={14} /></button>
                   {/if}
                 </div>
               {/each}

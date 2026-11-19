@@ -45,10 +45,18 @@ const views = [
     await p.locator(".row2", { hasText: "Courses and workouts" }).locator("button", { hasText: "Save" }).click();
     await p.waitForSelector(".output :text('2 courses and 1 workout saved')");
   }],
+  ["delete-activities", async (p) => {
+    // Delete all asks first and says how many are not saved; an older activity shows its year.
+    await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking");
+    await p.waitForSelector(".row:has-text('2024')");
+    const h = await p.locator(".sect .actions").boundingBox(), w = await p.locator(".sect").boundingBox();
+    if (h.height > 40 || h.x + h.width > w.x + w.width + 1) throw new Error("the buttons do not fit on one line");
+    await p.click("button:has-text('Delete all')"); await p.waitForSelector(".dialog:has-text('2 of them are not saved')");
+  }],
   ["restore-all", async (p) => {
     // The two activities only on the PC go to the watch with one button, after the question.
     await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking");
-    await p.click("button:has-text('Restore 2 to the watch')"); await p.waitForSelector(".dialog:has-text('Put 2 activities')");
+    await p.click(".sect button:has-text('Restore 2')"); await p.waitForSelector(".dialog:has-text('Put 2 activities')");
   }],
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
