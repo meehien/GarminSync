@@ -59,6 +59,8 @@ pub struct DeviceXml {
     pub software_version: String,
     pub description: String,
     pub unit_id: String,
+    /// Ifix of the device extension (the legacy map service wants it).
+    pub first_fix: Option<i64>,
     pub parts: Vec<Part>,
     pub data_types: Vec<DataType>,
     /// The document as read from the device: the update request sends it unchanged.
@@ -176,6 +178,7 @@ impl DeviceXml {
             software_version: d.model.software_version,
             description: d.model.description,
             unit_id: d.id,
+            first_fix: raw.split_once("<Ifix>").and_then(|(_, r)| r.split_once("</Ifix>")).and_then(|(v, _)| v.trim().parse().ok()),
             parts,
             data_types,
             raw: raw.to_string(),

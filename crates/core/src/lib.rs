@@ -12,6 +12,7 @@ pub mod keys;
 pub mod maps;
 pub mod paths;
 pub mod playlist;
+pub mod rmu;
 pub mod updates;
 
 #[cfg(windows)]

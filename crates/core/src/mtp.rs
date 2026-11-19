@@ -557,6 +557,20 @@ impl Device {
         self.rename(&new, name)?;
         Ok(new)
     }
+
+    /// Writes a file under its final name, the old one deleted first, as
+    /// Express writes unlock files: the fenix 6 refuses to rename a file to
+    /// a .unl name (E_FAIL), so replace_file can not write those.
+    pub fn write_direct(&self, dir: &str, name: &str, size: u64, r: &mut dyn Read) -> Result<String> {
+        let storage = self.storage()?;
+        let parent = self.ensure_dir(&storage.id, dir)?;
+        for n in [name.to_string(), format!("{name}.GarminSync-new")] {
+            if let Some(old) = self.child(&parent, &n)? {
+                self.delete(&old.id).with_context(|| format!("delete old {n}"))?;
+            }
+        }
+        self.write_file(&parent, name, size, r, &mut |_| {})
+    }
 }
 
 /// Readable names for the WPD keys seen on Garmin devices; others print as

@@ -30,8 +30,9 @@ enum Cmd {
     },
     /// Download and install every update (or only the items named).
     Update {
-        /// Part numbers, or map:<region part number> for a map, as `check`
-        /// lists them (default: every update).
+        /// Part numbers, map:<region part number> for a map, or
+        /// rmu:<product> for a map of the older map service, as `check` lists
+        /// them (default: every update).
         parts: Vec<String>,
         /// Show what would be done, change nothing.
         #[arg(long)]
@@ -236,7 +237,7 @@ fn fetch(dev: &DeviceXml, parts: &[String], out: &std::path::Path) -> Result<()>
 fn print_check(c: &Check, all: bool) {
     let x = &c.xml;
     println!("{} ({}), software {}, maps: {}", x.description, x.part_number, x.software_version,
-        if c.maps.is_empty() && c.map_reinstalls.is_empty() { format!("{} (not supported yet)", c.map_type) } else { "universal".into() });
+        match c.map_service().as_str() { s @ ("universal" | "legacy") => s.to_string(), s => format!("{s} (not supported yet)") });
     let offers = c.offers();
     for o in offers.iter().filter(|o| all || o.action == Action::Update) {
         println!(

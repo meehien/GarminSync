@@ -336,7 +336,7 @@ async fn check_updates(app: AppHandle, st: State<'_, AppState>, id: String) -> R
     let lang = st.settings.lock().unwrap().language.clone().unwrap_or_else(|| "en_GB".into());
     tauri::async_runtime::spawn_blocking(move || {
         let (dev, _, c) = check_for(&id, &lang, false)?;
-        let maps = if c.maps.is_empty() && c.map_reinstalls.is_empty() { c.map_type.clone() } else { "universal".into() };
+        let maps = c.map_service();
         let mut offers = c.offers();
         let auto_repair = {
             let st = app.state::<AppState>();

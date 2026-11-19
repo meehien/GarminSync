@@ -20,7 +20,7 @@ use crate::device_xml::DeviceXml;
 pub const OMT: &str = "https://omt.garmin.com";
 
 /// Express sends its own version and the service checks the client name.
-const CLIENT_VERSION: &str = "7.29.1.0";
+pub const CLIENT_VERSION: &str = "7.29.1.0";
 
 /// null in a reply reads as the default value.
 fn nd<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(d: D) -> Result<T, D::Error> {
@@ -369,6 +369,10 @@ impl Service {
         Service { session, locale: locale.replace('_', "-") }
     }
 
+    pub(crate) fn locale(&self) -> &str {
+        &self.locale
+    }
+
     fn headers<B>(&self, r: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
         r.header("Garmin-Client-Name", "express")
             .header("Garmin-Client-Version", CLIENT_VERSION)
@@ -380,7 +384,7 @@ impl Service {
             .header("Accept", "application/json")
     }
 
-    fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
+    pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
         let mut r = self
             .headers(ureq::post(format!("{OMT}{path}")))
             .header("Content-Type", "application/json")
@@ -508,6 +512,8 @@ pub struct Check {
     pub software: Vec<SoftwareUpdate>,
     pub maps: Vec<UniversalMap>,
     pub map_reinstalls: Vec<UniversalMap>,
+    /// Map updates of the older map service (crate::rmu).
+    pub legacy: Vec<crate::rmu::LegacyMap>,
     /// The files in the map folders of the watch ("/" separated, lower case),
     /// when they were looked at (install::look_at_map_files).
     pub present: Option<std::collections::HashSet<String>>,
@@ -520,6 +526,24 @@ impl Check {
         map_type == "Universal" || (map_type == "UniversalDetect" && x.raw.contains("<Name>PreProgrammedNamedMaps</Name>"))
     }
 
+    /// Whether the watch takes its maps from the older map service (Express:
+    /// LegacyRmu, or UniversalDetect without optional maps).
+    pub fn legacy_maps(map_type: &str, x: &DeviceXml) -> bool {
+        (map_type == "LegacyRmu" || map_type == "UniversalDetect") && !Self::universal_maps(map_type, x)
+    }
+
+    /// The map service GarminSync uses for this watch: universal, legacy, or
+    /// the type the unit info names when GarminSync has no support for it.
+    pub fn map_service(&self) -> String {
+        if Self::universal_maps(&self.map_type, &self.xml) {
+            "universal".into()
+        } else if Self::legacy_maps(&self.map_type, &self.xml) {
+            "legacy".into()
+        } else {
+            self.map_type.clone()
+        }
+    }
+
     pub fn run(svc: &Service, x: &DeviceXml) -> Result<Check> {
         let info = svc.unit_info(x)?;
         // Express keeps the XML as it is when the repair fails.
@@ -530,7 +554,8 @@ impl Check {
         } else {
             (vec![], vec![])
         };
-        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls, present: None })
+        let legacy = if Self::legacy_maps(&info.map_update_type, &xml) { svc.legacy_maps(&xml)? } else { vec![] };
+        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls, legacy, present: None })
     }
 
     /// The maps on the watch, as the service sees them.
@@ -673,7 +698,33 @@ impl Check {
                 out.push(map_offer(m, Action::Reinstall));
             }
         }
+        for m in &self.legacy {
+            let Some(main) = m.main() else { continue };
+            let u = &m.update;
+            out.push(Offer {
+                key: m.key(),
+                map: true,
+                name: u.display_name.clone(),
+                part: main.part_number.clone(),
+                installed: self.xml.part(&main.part_number_to_replace).and_then(|p| p.version.as_ref().map(|v| v.to_string())),
+                offered: format!("{}.{:02}", u.major_version, u.minor_version),
+                action: if u.is_reinstall { Action::Reinstall } else { Action::Update },
+                size: m.size(&self.xml),
+                target: m.plan(&self.xml).map(|p| std::iter::once(&p.map).chain(&p.additions).map(|i| i.path.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                notes: vec![],
+                removable: false,
+                info: Some(m.info(&self.xml)),
+                needed_by: vec![],
+                missing: false,
+                shares_with: vec![],
+            });
+        }
         out
+    }
+
+    /// The map update of the older service behind an offer key.
+    pub fn legacy_map(&self, key: &str) -> Option<&crate::rmu::LegacyMap> {
+        self.legacy.iter().find(|m| m.key() == key)
     }
 
     /// The installed map behind an offer key, with the files to delete to
@@ -818,6 +869,7 @@ mod tests {
             software: vec![sw("006-A", "Firmware", false), sw("006-A-META", "UpdateMetadata", false), sw("006-B", "Firmware", true)],
             maps: vec![map("006-U", 1, false), map("006-N", 0, false), map("006-R", 1, true), map("006-W", 3, false)],
             map_reinstalls: vec![map("006-R", 1, true), map("006-U", 1, true)],
+            legacy: vec![],
             present: Some(["garmin/m.img".to_string()].into_iter().collect()),
         };
         assert!(Check::universal_maps("UniversalDetect", &check.xml));

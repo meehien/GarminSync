@@ -893,7 +893,7 @@
             {/if}
             {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>
             {:else if upd.apps_checked}<div class="muted small">Connect IQ: {upd.apps_checked} app{upd.apps_checked === 1 ? "" : "s"} from the store checked{upd.offers.some((o) => o.key.startsWith("app:")) ? "" : ", all current"}.</div>{/if}
-            {#if upd.maps !== "universal"}
+            {#if upd.maps !== "universal" && upd.maps !== "legacy"}
               <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
             {/if}
             <label class="small muted"><input type="checkbox" bind:checked={showMore} /> Show what can be reinstalled (maps are added and removed in Maps)</label>
@@ -1062,13 +1062,14 @@
           {/if}
         {:else if tab === "maps"}
           <div class="sect">
-            <h2>{["Garmin maps", upd ? `${garminMaps.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
+            <h2>{upd?.maps === "legacy" ? `Garmin map updates · ${garminMaps.length}` : ["Garmin maps", upd ? `${garminMaps.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
             <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
           </div>
-          {#if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Remove takes a map off the watch and Install brings it back at any time; maps marked built in stay. Files a map shares with other maps are kept, and if the watch deletes them when it is disconnected, GarminSync puts them back at the next connection. Click a map's name for what it covers.</div>{/if}
+          {#if mapsFree != null && upd?.maps === "legacy"}<div class="muted small">{fmtSize(mapsFree)} free on the watch. This watch gets its maps from Garmin's older map service, which lists the updates of the maps on the watch; each update replaces the map's old files. Adding and removing maps is not part of that service. Click a map's name for what it covers.</div>
+          {:else if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Remove takes a map off the watch and Install brings it back at any time; maps marked built in stay. Files a map shares with other maps are kept, and if the watch deletes them when it is disconnected, GarminSync puts them back at the next connection. Click a map's name for what it covers.</div>{/if}
           {#if !upd}
             <div class="emptybox">{checking ? "Asking Garmin's map service…" : "Check to see the Garmin maps for this watch."}</div>
-          {:else if upd.maps !== "universal"}
+          {:else if upd.maps !== "universal" && upd.maps !== "legacy"}
             <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
           {:else}
             <div class="list">{#each garminMaps as o (o.key)}{@render mapRow(o)}{/each}</div>
@@ -1209,7 +1210,7 @@
     {:else if o.action === "Available"}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>Install</button>
     {:else}
       {#if o.action === "Update"}<button class="btn primary" disabled={!!busy} onclick={() => installOffers([o])}>Update to {o.offered}</button>{/if}
-      {#if o.removable}<button class="btn" disabled={!!busy} onclick={() => removeGarminMap(o)}>Remove</button>{:else}<span class="chip" title="Garmin does not allow removing this map">built in</span>{/if}
+      {#if o.removable}<button class="btn" disabled={!!busy} onclick={() => removeGarminMap(o)}>Remove</button>{:else if !o.key.startsWith("rmu:")}<span class="chip" title="Garmin does not allow removing this map">built in</span>{/if}
     {/if}
   </div>
   {#if openMap === o.key && o.info}

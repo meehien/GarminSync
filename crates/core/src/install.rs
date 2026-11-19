@@ -120,6 +120,71 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
         let Some(m) = check.map(key) else { bail!("{key}: not offered any more, check again") };
         install_map(dev, svc, check, m, salt, progress)?;
     }
+    for key in keys.iter().filter(|k| k.starts_with("rmu:")) {
+        let Some(m) = check.legacy_map(key) else { bail!("{key}: not offered any more, check again") };
+        install_legacy(dev, svc, check, m, salt, progress)?;
+    }
+    Ok(())
+}
+
+/// One map update of the older map service, in Express's order: all files
+/// downloaded, the update activated, the files it replaces deleted, then the
+/// map, the files that come with it and their unlocks written, and the
+/// `.express` file Express leaves in the map folder.
+fn install_legacy(dev: &Device, svc: &Service, check: &Check, m: &crate::rmu::LegacyMap, salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let part = m.update.display_name.as_str();
+    let plan = m.plan(&check.xml)?;
+    let items: Vec<&crate::rmu::Item> = std::iter::once(&plan.map).chain(&plan.additions).collect();
+
+    // The files named by the service, looked for in the map folder.
+    let mut old: Vec<crate::mtp::Object> = Vec::new();
+    for p in &plan.remove {
+        if let Some(o) = dev.find(p)? {
+            old.push(o);
+        }
+    }
+    if !plan.remove_names.is_empty() {
+        if let Some(dir) = dev.find(&plan.marker_dir)? {
+            for o in dev.children(&dir.id)?.into_iter().filter(|o| !o.is_folder) {
+                if plan.remove_names.iter().any(|n| n.eq_ignore_ascii_case(&o.name)) && !old.iter().any(|x| x.id == o.id) {
+                    old.push(o);
+                }
+            }
+        }
+    }
+    // Space as Express counts it: the new files against what is free plus
+    // what they replace.
+    let need: u64 = items.iter().map(|i| i.remote.size).sum();
+    let have = dev.free_bytes().unwrap_or(0) + old.iter().filter_map(|o| o.size).sum::<u64>();
+    if need > have {
+        bail!("{part}: needs {} MB more than the watch has free", (need - have) / 1_000_000 + 1);
+    }
+
+    let mut local = Vec::new();
+    for i in &items {
+        local.push(cache::fetch(&i.remote, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?);
+    }
+    // Nothing on the watch changes before every file is downloaded and the
+    // update is activated.
+    let unlocks = svc.legacy_activate(&check.xml, m, &plan.part_numbers)?;
+    for o in &old {
+        dev.delete(&o.id)?;
+    }
+    for (i, l) in items.iter().zip(&local) {
+        put(dev, &i.path, l, part, progress)?;
+        let stem = i.path.rsplit_once('.').map_or(i.path.as_str(), |(s, _)| s);
+        for (_, code, gma) in unlocks.files.iter().filter(|(pn, ..)| *pn == i.part_number) {
+            for (ext, data) in [("unl", code.as_bytes()), ("gma", &gma[..])] {
+                if !data.is_empty() {
+                    let (dir, name) = split(stem);
+                    dev.write_direct(dir, &format!("{name}.{ext}"), data.len() as u64, &mut &data[..])?;
+                }
+            }
+        }
+    }
+    let marker = format!("Garmin Operation Service v{}", updates::CLIENT_VERSION);
+    dev.write_direct(&plan.marker_dir, ".express", marker.len() as u64, &mut marker.as_bytes())?;
+    progress(Progress::Installed { part });
     Ok(())
 }
 
