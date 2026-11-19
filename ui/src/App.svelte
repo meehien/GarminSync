@@ -1351,7 +1351,8 @@
   .devices { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; background: var(--side); border-bottom: 1px solid var(--line); }
   .devwrap { flex: 1 1 0; min-width: 0; display: flex; position: relative; }
   .devwrap > .dev { flex: 1; }
-  .forget { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); opacity: 0; cursor: pointer; }
+  /* No padding: a button's default padding pushed the icon off the middle of its highlight. */
+  .forget { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--muted); opacity: 0; cursor: pointer; }
   .devwrap:hover .forget, .forget:focus-visible { opacity: 1; }
   .forget:hover { background: var(--hover); color: var(--text); }
   .dev { flex: 1 1 0; min-width: 0; display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); cursor: pointer; }

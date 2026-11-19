@@ -83,7 +83,7 @@ const views = [
     await card.hover(); await card.locator(".forget").click();
     await p.waitForSelector(".dialog"); await p.locator(".dialog button.danger").click();
     await p.waitForSelector(".devwrap:has-text('fenix 6 Pro Solar')", { state: "detached" });
-    await p.locator(".devwrap", { hasText: "fenix 9" }).hover();
+    await p.locator(".devwrap", { hasText: "fenix 9" }).locator(".forget").hover();
   }],
   ["progress", async (p) => {
     await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
