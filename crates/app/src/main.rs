@@ -212,9 +212,10 @@ fn emit(app: &AppHandle, job: &str, stage: &str, part: &str, done: u64, total: u
     );
 }
 
-/// The serial number in a WPD device id: usb#vid_091e&pid_535b#<serial>#{...}.
+/// What identifies a watch: the serial number in a WPD device id
+/// (usb#vid_091e&pid_535b#<serial>#{...}), or the product of a USB drive.
 fn serial_of(id: &str) -> String {
-    id.split('#').nth(2).unwrap_or(id).to_ascii_lowercase()
+    mtp::watch_key(id)
 }
 
 /// Removes a watch from the list: GarminSync forgets it, and a connected one
@@ -239,8 +240,8 @@ fn list_devices(app: &AppHandle) -> Result<Devices, String> {
     let watches: Vec<Watch> = mtp::devices()
         .map_err(err)?
         .into_iter()
-        .filter(|d| d.id.to_lowercase().contains("vid_091e"))
-        .map(|d| Watch { serial: serial_of(&d.id), id: d.id, name: d.name })
+        .filter(|d| mtp::is_garmin(&d.id))
+        .map(|d| Watch { serial: serial_of(&d.id), name: mtp::watch_name(&d.id, &d.name), id: d.id })
         .collect();
     let st = app.state::<AppState>();
     let mut s = st.settings.lock().unwrap();

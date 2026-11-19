@@ -535,7 +535,10 @@ impl Check {
     /// The map service GarminSync uses for this watch: universal, legacy, or
     /// the type the unit info names when GarminSync has no support for it.
     pub fn map_service(&self) -> String {
-        if Self::universal_maps(&self.map_type, &self.xml) {
+        if !self.xml.data_types.iter().any(|t| t.name.contains("Maps")) {
+            // A watch without map data types (the Venu Sq) has no maps.
+            "none".into()
+        } else if Self::universal_maps(&self.map_type, &self.xml) {
             "universal".into()
         } else if Self::legacy_maps(&self.map_type, &self.xml) {
             "legacy".into()

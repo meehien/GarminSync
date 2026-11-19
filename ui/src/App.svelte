@@ -963,7 +963,7 @@
             {/if}
             {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>
             {:else if upd.apps_checked}<div class="muted small">Connect IQ: {upd.apps_checked} app{upd.apps_checked === 1 ? "" : "s"} from the store checked{upd.offers.some((o) => o.key.startsWith("app:")) ? "" : ", all current"}.</div>{/if}
-            {#if upd.maps !== "universal" && upd.maps !== "legacy"}
+            {#if upd.maps !== "universal" && upd.maps !== "legacy" && upd.maps !== "none"}
               <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
             {/if}
             <label class="small muted"><input type="checkbox" bind:checked={showMore} /> Show what can be reinstalled (maps are added and removed in Maps)</label>
@@ -1139,6 +1139,8 @@
           {:else if mapsFree != null}<div class="muted small">{fmtSize(mapsFree)} free on the watch. Remove takes a map off the watch and Install brings it back at any time; maps marked built in stay. Files a map shares with other maps are kept, and if the watch deletes them when it is disconnected, GarminSync puts them back at the next connection. Click a map's name for what it covers.</div>{/if}
           {#if !upd}
             <div class="emptybox">{checking ? "Asking Garmin's map service…" : "Check to see the Garmin maps for this watch."}</div>
+          {:else if upd.maps === "none"}
+            <div class="emptybox">This watch has no maps.</div>
           {:else if upd.maps !== "universal" && upd.maps !== "legacy"}
             <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
           {:else}

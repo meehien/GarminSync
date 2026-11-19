@@ -248,7 +248,7 @@ fn fetch(dev: &DeviceXml, parts: &[String], out: &std::path::Path) -> Result<()>
 fn print_check(c: &Check, all: bool) {
     let x = &c.xml;
     println!("{} ({}), software {}, maps: {}", x.description, x.part_number, x.software_version,
-        match c.map_service().as_str() { s @ ("universal" | "legacy") => s.to_string(), s => format!("{s} (not supported yet)") });
+        match c.map_service().as_str() { s @ ("universal" | "legacy" | "none") => s.to_string(), s => format!("{s} (not supported yet)") });
     let offers = c.offers();
     for o in offers.iter().filter(|o| all || o.action == Action::Update) {
         println!(
@@ -270,7 +270,7 @@ fn pick(device: &Option<String>) -> Result<garminsync_core::mtp::DeviceInfo> {
                 let s = s.to_lowercase();
                 d.name.to_lowercase().contains(&s) || d.id.to_lowercase().contains(&s)
             }
-            None => d.id.to_lowercase().contains("vid_091e"),
+            None => garminsync_core::mtp::is_garmin(&d.id),
         })
         .collect();
     match pick.len() {
@@ -474,7 +474,7 @@ fn run(cmd: Cmd) -> Result<()> {
         Cmd::Watch => {
             let print = || match mtp::devices() {
                 Ok(d) => {
-                    let names: Vec<String> = d.iter().filter(|d| d.id.to_lowercase().contains("vid_091e")).map(|d| d.name.clone()).collect();
+                    let names: Vec<String> = d.iter().filter(|d| garminsync_core::mtp::is_garmin(&d.id)).map(|d| garminsync_core::mtp::watch_name(&d.id, &d.name)).collect();
                     println!("devices: {} watch(es) {:?}, {} in Garmin mode", names.len(), names, mtp::garmin_mode_count());
                     let _ = std::io::stdout().flush();
                 }

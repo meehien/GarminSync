@@ -646,6 +646,8 @@ pub const GUID_GARMIN_USB: GUID = GUID::from_u128(0x2c9c45c2_8e7d_4c08_a12d_816b
 /// Windows Portable Devices interface (GUID_DEVINTERFACE_WPD).
 pub const GUID_WPD: GUID = GUID::from_u128(0x6ac27878_a6fa_4155_ba85_f98f491d4f33);
 
+pub use crate::devid::{is_garmin, watch_key, watch_name};
+
 /// How many Garmin devices are connected in Garmin USB mode right now.
 pub fn garmin_mode_count() -> usize {
     use windows::Win32::Devices::DeviceAndDriverInstallation::*;

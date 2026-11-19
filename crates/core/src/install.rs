@@ -22,9 +22,15 @@ fn put(dev: &Device, path: &str, local: &std::path::Path, part: &str, progress: 
     let (dir, name) = split(path);
     let total = std::fs::metadata(local)?.len();
     // The new file is written beside the old one; when both do not fit, the
-    // old one goes first, as Express does it for every file.
-    if dev.free_bytes().is_some_and(|f| f < total) {
-        if let Some(o) = dev.find(path)? {
+    // old one goes first, as Express does it for every file. When even that
+    // is not enough nothing is touched (the Venu Sq has a 15 MB drive).
+    if let Some(free) = dev.free_bytes().filter(|f| *f < total) {
+        let old = dev.find(path)?;
+        let room = free + old.as_ref().and_then(|o| o.size).unwrap_or(0);
+        if room < total {
+            bail!("{path}: needs {:.1} MB, the watch has {:.1} MB free", total as f64 / 1e6, room as f64 / 1e6);
+        }
+        if let Some(o) = old {
             dev.delete(&o.id)?;
         }
     }
