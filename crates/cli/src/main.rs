@@ -248,7 +248,7 @@ fn fetch(dev: &DeviceXml, parts: &[String], out: &std::path::Path) -> Result<()>
 fn print_check(c: &Check, all: bool) {
     let x = &c.xml;
     println!("{} ({}), software {}, maps: {}", x.description, x.part_number, x.software_version,
-        match c.map_service().as_str() { s @ ("universal" | "legacy" | "none") => s.to_string(), s => format!("{s} (not supported yet)") });
+        match c.map_service().as_str() { s @ ("universal" | "legacy" | "none") => s.to_string(), _ if c.map_error.is_some() => "not checked".into(), s => format!("{s} (not supported yet)") });
     if let Some(e) = &c.map_error {
         println!("maps not checked: {e}");
     }

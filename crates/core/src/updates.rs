@@ -352,6 +352,27 @@ pub fn base64(s: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Garmin's update services answer 502, 503 or 504 now and then (seen on
+/// unit info and on GetPreloadedMapUpdates), which they mean as "try again":
+/// a call is tried up to three times, 1 s and then 3 s apart.
+fn busy_retry<T>(what: &str, call: impl FnMut() -> Result<T, ureq::Error>) -> Result<T> {
+    busy_retry_after(what, &[1000, 3000], call)
+}
+
+/// busy_retry with the waits in milliseconds.
+fn busy_retry_after<T>(what: &str, waits_ms: &[u64], mut call: impl FnMut() -> Result<T, ureq::Error>) -> Result<T> {
+    let mut waits = waits_ms.iter();
+    loop {
+        match call() {
+            Err(ureq::Error::StatusCode(c @ (502..=504))) => match waits.next() {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+                None => bail!("{what}: http status: {c}, Garmin's service is busy (tried 3 times)"),
+            },
+            r => return r.with_context(|| what.to_string()),
+        }
+    }
+}
+
 /// The update services with the headers Express sends.
 pub struct Service {
     session: String,
@@ -385,18 +406,15 @@ impl Service {
     }
 
     pub(crate) fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T> {
-        let mut r = self
-            .headers(ureq::post(format!("{OMT}{path}")))
-            .header("Content-Type", "application/json")
-            .send(&serde_json::to_vec(body)?[..])
-            .with_context(|| path.to_string())?;
+        let body = serde_json::to_vec(body)?;
+        let mut r = busy_retry(path, || self.headers(ureq::post(format!("{OMT}{path}"))).header("Content-Type", "application/json").send(&body[..]))?;
         let b = r.body_mut().with_config().limit(64 << 20).read_to_vec()?;
         serde_json::from_slice(&b).with_context(|| format!("{path}: reply"))
     }
 
     pub fn unit_info(&self, x: &DeviceXml) -> Result<UnitInfo> {
         let path = format!("/api/unit-info/manufacturers/Taiwan/unitids/{}?primaryFirmwarePartNumber={}", x.unit_id, x.part_number);
-        let mut r = self.headers(ureq::get(format!("{OMT}{path}"))).call().context("unit info")?;
+        let mut r = busy_retry("unit info", || self.headers(ureq::get(format!("{OMT}{path}"))).call())?;
         serde_json::from_slice(&r.body_mut().read_to_vec()?).context("unit info: reply")
     }
 
@@ -556,13 +574,18 @@ impl Check {
     }
 
     pub fn run(svc: &Service, x: &DeviceXml) -> Result<Check> {
-        let info = svc.unit_info(x)?;
+        // Unit info only says which map service the watch uses and whether
+        // its XML needs a repair, so without it the software is still checked.
+        let (info, unit_error) = match svc.unit_info(x) {
+            Ok(i) => (i, None),
+            Err(e) => (UnitInfo::default(), Some(format!("{e:#}"))),
+        };
         // Express keeps the XML as it is when the repair fails.
         let xml = if info.xml_repair == "Required" { svc.repair(x).unwrap_or_else(|_| x.clone()) } else { x.clone() };
         let software = svc.software(&xml)?;
         // A map service that fails (Garmin's older one answers 503 at times)
         // leaves the maps out of this check, not the software.
-        let (mut maps, mut map_reinstalls, mut legacy, mut map_error) = (vec![], vec![], vec![], None);
+        let (mut maps, mut map_reinstalls, mut legacy, mut map_error) = (vec![], vec![], vec![], unit_error);
         let has_maps = Self::has_maps(&xml);
         if has_maps && Self::universal_maps(&info.map_update_type, &xml) {
             match svc.maps(&xml, false).and_then(|m| Ok((m, svc.maps(&xml, true)?))) {
@@ -879,6 +902,29 @@ mod tests {
         assert_eq!(base64("TWE=").unwrap(), b"Ma");
         assert_eq!(base64_encode(b"Ma"), "TWE=");
         assert!(base64("a!").is_err());
+    }
+
+    #[test]
+    fn busy_services_are_asked_again() {
+        let mut n = 0;
+        let r = busy_retry_after("x", &[0, 0], || {
+            n += 1;
+            if n < 3 { Err(ureq::Error::StatusCode(503)) } else { Ok(n) }
+        });
+        assert_eq!(r.unwrap(), 3);
+        let mut n = 0;
+        let e = busy_retry_after::<()>("unit info", &[0, 0], || {
+            n += 1;
+            Err(ureq::Error::StatusCode(503))
+        });
+        assert_eq!(n, 3);
+        assert!(format!("{:#}", e.unwrap_err()).contains("503"));
+        let mut n = 0;
+        let _ = busy_retry_after::<()>("x", &[0, 0], || {
+            n += 1;
+            Err(ureq::Error::StatusCode(404))
+        });
+        assert_eq!(n, 1, "other errors are not retried");
     }
 
     #[test]

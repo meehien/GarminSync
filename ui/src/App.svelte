@@ -624,6 +624,9 @@
         return;
       }
     } catch (e) {
+      // A failed check says nothing about the watch: an earlier result must
+      // not stay up as if it were this one's.
+      upd = null;
       failRead(e, "update check");
     }
     checking = false;
@@ -992,7 +995,7 @@
             {#if upd.maps_note}<div class="muted small">Maps not checked, Garmin's map service did not answer ({upd.maps_note}); check again later.</div>{/if}
             {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>
             {:else if upd.apps_checked}<div class="muted small">Connect IQ: {upd.apps_checked} app{upd.apps_checked === 1 ? "" : "s"} from the store checked{upd.offers.some((o) => o.key.startsWith("app:")) ? "" : ", all current"}.</div>{/if}
-            {#if upd.maps !== "universal" && upd.maps !== "legacy" && upd.maps !== "none"}
+            {#if upd.maps !== "universal" && upd.maps !== "legacy" && upd.maps !== "none" && !upd.maps_note}
               <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
             {/if}
             <label class="small muted"><input type="checkbox" bind:checked={showMore} /> Show what can be reinstalled (maps are added and removed in Maps)</label>
