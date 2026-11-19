@@ -179,6 +179,21 @@
     if (!d.watches.find((w) => w.id === selected)) select(d.watches[0]?.id ?? null);
   }
 
+  // Takes a watch off the list; a connected one comes back when it is plugged
+  // in again.
+  async function forgetWatch(serial, name, connected) {
+    const text = connected
+      ? `Remove ${name} from the list? It stays off the list until you unplug it and plug it in again. Nothing on the watch changes.`
+      : `Remove ${name} from the list? It comes back when you connect it again. Nothing on the watch changes.`;
+    if (!(await askUser(text, { title: "Remove watch", ok: "Remove", danger: true }))) return;
+    try {
+      setDevices(await invoke("forget_watch", { serial }));
+      note(`removed ${name} from the list`);
+    } catch (e) {
+      fail(e, "remove watch");
+    }
+  }
+
   async function refresh() {
     try {
       setDevices(await invoke("devices"));
@@ -780,6 +795,7 @@
   <!-- Watches -->
   <section class="devices">
     {#each devices.watches as w (w.id)}
+      <div class="devwrap">
       <button class="dev" class:sel={w.id === selected && !showSettings} onclick={() => { showSettings = false; if (w.id !== selected) select(w.id); }}>
         <span class="devicon"><Icon name="watch" size={22} /></span>
         <span class="dtext">
@@ -791,11 +807,16 @@
           {/if}
         </span>
       </button>
+      <button class="forget" disabled={!!busy && w.id === selected} aria-label={`Remove ${w.name} from the list`} title="Remove from the list" onclick={() => forgetWatch(w.serial, w.name, true)}><Icon name="x" size={12} /></button>
+      </div>
     {/each}
     {#each devices.known as k (k.serial)}
+      <div class="devwrap">
       <div class="dev off">
         <span class="devicon"><Icon name="watch" size={22} /></span>
         <span class="dtext"><span class="name">{k.name}</span><span class="meta">not connected</span><span class="meta">last seen {fmtDay(k.last_seen)}</span></span>
+      </div>
+      <button class="forget" aria-label={`Remove ${k.name} from the list`} title="Remove from the list" onclick={() => forgetWatch(k.serial, k.name, false)}><Icon name="x" size={12} /></button>
       </div>
     {/each}
     {#if devices.watches.length === 0 && devices.known.length === 0}
@@ -1266,6 +1287,11 @@
   .caps button.close:hover { background: #c42b1c; color: #fff; }
 
   .devices { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; background: var(--side); border-bottom: 1px solid var(--line); }
+  .devwrap { flex: 1 1 0; min-width: 0; display: flex; position: relative; }
+  .devwrap > .dev { flex: 1; }
+  .forget { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); opacity: 0; cursor: pointer; }
+  .devwrap:hover .forget, .forget:focus-visible { opacity: 1; }
+  .forget:hover { background: var(--hover); color: var(--text); }
   .dev { flex: 1 1 0; min-width: 0; display: flex; gap: 10px; align-items: center; text-align: left; padding: 8px 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--panel); cursor: pointer; }
   .dev:hover { background: var(--hover); }
   .dev.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }

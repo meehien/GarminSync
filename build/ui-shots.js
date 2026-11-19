@@ -42,6 +42,14 @@ const views = [
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
   ["garmin-mode", null, true],
+  ["forget", async (p) => {
+    // The x of a watch that is not connected removes it after the question.
+    const card = p.locator(".devwrap", { hasText: "fenix 6 Pro Solar" });
+    await card.hover(); await card.locator(".forget").click();
+    await p.waitForSelector(".dialog"); await p.locator(".dialog button.danger").click();
+    await p.waitForSelector(".devwrap:has-text('fenix 6 Pro Solar')", { state: "detached" });
+    await p.locator(".devwrap", { hasText: "fenix 9" }).hover();
+  }],
   ["progress", async (p) => {
     await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
     await p.locator("button.primary", { hasText: "Install" }).first().click();

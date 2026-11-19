@@ -157,6 +157,9 @@ struct Settings {
     /// GarminSync's own installation id for Garmin's upload settings
     /// (Express sends its installation GUID).
     client_guid: String,
+    /// Serials of connected watches removed from the list: they stay out of
+    /// it until they are unplugged, and come back at the next connection.
+    hidden: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -214,6 +217,23 @@ fn serial_of(id: &str) -> String {
     id.split('#').nth(2).unwrap_or(id).to_ascii_lowercase()
 }
 
+/// Removes a watch from the list: GarminSync forgets it, and a connected one
+/// stays out of the list until it is plugged in again. Nothing on the watch
+/// changes.
+#[tauri::command]
+fn forget_watch(app: AppHandle, st: State<'_, AppState>, serial: String) -> Result<Devices, String> {
+    {
+        let mut s = st.settings.lock().unwrap();
+        s.known.retain(|k| k.serial != serial);
+        let connected = mtp::devices().map_err(err)?.iter().any(|d| serial_of(&d.id) == serial);
+        if connected && !s.hidden.contains(&serial) {
+            s.hidden.push(serial);
+        }
+        save(&st, &s)?;
+    }
+    list_devices(&app)
+}
+
 /// Lists the watches and remembers each one with the time it was seen.
 fn list_devices(app: &AppHandle) -> Result<Devices, String> {
     let watches: Vec<Watch> = mtp::devices()
@@ -224,6 +244,9 @@ fn list_devices(app: &AppHandle) -> Result<Devices, String> {
         .collect();
     let st = app.state::<AppState>();
     let mut s = st.settings.lock().unwrap();
+    // A removed watch is shown again once it was unplugged and comes back.
+    s.hidden.retain(|h| watches.iter().any(|w| w.serial == *h));
+    let watches: Vec<Watch> = watches.into_iter().filter(|w| !s.hidden.contains(&w.serial)).collect();
     for w in &watches {
         match s.known.iter_mut().find(|k| k.serial == w.serial) {
             Some(k) => {
@@ -1425,6 +1448,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             data_dir,
+            forget_watch,
             get_settings,
             set_backup_folder,
             set_app_folders,

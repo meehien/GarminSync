@@ -1,6 +1,12 @@
 // Stand-in for the Tauri backend so the built UI can be checked in a browser
 // (build/ui-shots.js). Data shaped like a real Fenix 9 with two updates.
 let cbs = {}, n = 0;
+const forgotten = [];
+const mockDevices = () => ({
+  watches: [{ id: "usb#vid_091e&pid_535b#0000aaaa#{x}", name: "fenix 9 Pro - inReach, 47mm", serial: "0000aaaa" }].filter((w) => !forgotten.includes(w.serial)),
+  garmin_mode: window.GARMIN_MODE || 0,
+  known: [{ serial: "0000bbbb", name: "fenix 6 Pro Solar", last_seen: 1793000000 }].filter((k) => !forgotten.includes(k.serial)),
+});
 // The handlers of "progress", so that a check can send events (mockEmit).
 const progressHandlers = [];
 window.mockEmit = (payload) => progressHandlers.forEach((h) => cbs[h]?.({ event: "progress", id: 0, payload }));
@@ -21,8 +27,8 @@ window.__TAURI_INTERNALS__ = {
   unregisterCallback: () => {},
   invoke: async (cmd, args) => {
     switch (cmd) {
-      case "devices": return { watches: [{ id: "usb#vid_091e&pid_535b#0000aaaa#{x}", name: "fenix 9 Pro - inReach, 47mm", serial: "0000aaaa" }], garmin_mode: window.GARMIN_MODE || 0,
-        known: [{ serial: "0000bbbb", name: "fenix 6 Pro Solar", last_seen: 1793000000 }] };
+      case "devices": return mockDevices();
+      case "forget_watch": forgotten.push(args.serial); return mockDevices();
       case "music_list": return { free: 27119222784, tracks: [
         { id: "m1", section: "Music", path: "Running Mix/01 Intro.mp3", size: 6200000 },
         { id: "m2", section: "Music", path: "Running Mix/02 Tempo.mp3", size: 7400000 },
