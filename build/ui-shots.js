@@ -36,6 +36,12 @@ const views = [
     const names = await p.$$eval(".row[data-kind='1'] .t", (ts) => ts.map((t) => t.textContent));
     if (names[0] !== "Weather") throw new Error("drag did not move the row: " + names.join(", "));
   }],
+  ["apps-hidden", async (p) => {
+    await p.click("nav >> text=Apps"); await p.waitForSelector("text=ECG App");
+    // The Connect IQ Store is not in the app drawer: it is listed apart, with Add, and has no handle.
+    if (await p.locator(".row[data-drag]", { hasText: "Connect IQ Store" }).count()) throw new Error("Connect IQ Store is in the drag list");
+    await p.click("text=Not in the menus"); await p.locator(".row", { hasText: "Connect IQ Store" }).locator("text=Add").scrollIntoViewIfNeeded();
+  }],
   ["apps", async (p) => { await p.click("nav >> text=Apps"); await p.waitForSelector("text=IntervalTimer"); }],
   ["music", async (p) => { await p.click("nav >> text=Music"); await p.waitForSelector("text=Running Mix"); }],
   ["playlists", async (p) => { await p.click("nav >> text=Music"); await p.click("text=Long run"); await p.waitForSelector(".trow"); }],

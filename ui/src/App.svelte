@@ -103,7 +103,12 @@
     };
     return [...apps.entries].sort((a, b) => at(a) - at(b));
   });
-  let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (e.ciq || e.in_menu)));
+  // Apps, glances and activities are in the lists only when they are in the
+  // watch's menus (the app drawer, the glance loop); the rest, Connect IQ
+  // apps included, are listed apart. Watch faces and music providers are no
+  // menu entries, so they are always listed.
+  const menuKind = (e) => e.kind === 1 || e.kind === 2 || e.kind === 8;
+  let menuApps = $derived(entries.filter((e) => e.kind !== 8 && (!menuKind(e) || e.in_menu)));
   // The watch lists an app and its glance as two entries and orders them in
   // two menus, so the list shows each kind in a group of its own.
   const menuGroups = [
@@ -112,7 +117,7 @@
     [7, "Music providers"],
   ];
   let menuActivities = $derived(entries.filter((e) => e.kind === 8 && e.in_menu));
-  let notInMenu = $derived(entries.filter((e) => !e.ciq && !e.in_menu));
+  let notInMenu = $derived(entries.filter((e) => menuKind(e) && !e.in_menu));
   // An app found in a folder: installed if the watch lists its UUID, an
   // update if its build differs from the installed one (by the MD5 recorded
   // when GarminSync installed it, else by the size the watch lists), and
@@ -453,12 +458,14 @@
   // glance (also that of a Connect IQ app) is only taken out of the glance
   // loop and can be shown again, the app stays.
   const removesApp = (e) => e.ciq && e.kind !== 2;
+  const toggleMenu = (e) =>
+    changeApps([{ op: "menu", uuid: e.uuid, kind: e.kind, in_menu: !shownInMenu(e) }], `${shownInMenu(e) ? "take out of the menu" : "add to the menu"}: ${e.name}`);
   async function entryAction(e) {
     if (removesApp(e)) {
       if (!(await askUser(`Remove ${e.name} from the watch? Its file is deleted now and the watch drops the app, with its data, when you disconnect it. To have it back, install it again.`, { title: "Remove app", ok: "Remove", danger: true }))) return;
       changeApps([{ op: "uninstall", uuid: e.uuid }], `remove ${e.name}`);
     } else {
-      changeApps([{ op: "menu", uuid: e.uuid, kind: e.kind, in_menu: !shownInMenu(e) }], `${shownInMenu(e) ? "take out of the menu" : "add to the menu"}: ${e.name}`);
+      toggleMenu(e);
     }
   }
 
@@ -466,8 +473,9 @@
   // (apps, glances, watch faces or activities); dropping it saves that
   // order in IN.BIN, which the watch takes when it is disconnected.
   let drag = $state(null);
-  // Watch faces are no menu, so they have no order to set.
-  const draggable = (e) => e.kind !== 7 && e.kind !== 3 && (shownInMenu(e) || removesApp(e)) && !apps?.pending_removal.includes(e.uuid);
+  // Only what the menus show has an order to set (watch faces and music
+  // providers are no menu).
+  const draggable = (e) => menuKind(e) && e.in_menu && shownInMenu(e) && !apps?.pending_removal.includes(e.uuid);
   const orderOf = (list, kind) => list.filter((x) => x.kind === kind && draggable(x)).map((x) => x.uuid);
   function shown(list) {
     if (!drag) return list;
@@ -1034,6 +1042,7 @@
               </div>
               {#if apps.pending_removal.includes(e.uuid)}<span class="chip warn">removed when disconnected</span>
               {:else if pendingMenu(e)}<span class="chip warn">{e.kind === 2 ? (pendingMenu(e)[2] ? "shown" : "hidden") : pendingMenu(e)[2] ? "added" : "taken out"} when disconnected</span>
+              {:else if e.ciq && menuKind(e) && !e.in_menu && e.kind !== 2}<span class="btns"><button class="btn" disabled={!!busy} onclick={() => toggleMenu(e)} title="Puts it back into the watch's menu">Add</button>{#if e.uuid === CIQ_STORE}<button class="btn" disabled title="Garmin Express does not remove the Connect IQ Store either">Remove</button>{:else}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title="Removes the app from the watch">Remove</button>{/if}</span>
               {:else if e.uuid === CIQ_STORE}<button class="btn" disabled title="Garmin Express does not remove the Connect IQ Store either">Remove</button>
               {:else if removesApp(e)}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title="Removes the app from the watch">Remove</button>
               {:else if e.in_menu}<button class="btn" disabled={!!busy} onclick={() => entryAction(e)} title={e.kind === 2 ? "Takes it out of the glance loop; the app stays and the glance can be shown again" : "Takes it out of the watch's menu; it can be added again"}>{e.kind === 2 ? "Hide" : "Remove"}</button>
@@ -1055,7 +1064,7 @@
             {/if}
             <button class="fold" onclick={() => (showActivities = !showActivities)}>{showActivities ? "▾" : "▸"} Activities in the menu ({menuActivities.length})</button>
             {#if showActivities}<div class="list">{#each shown(menuActivities) as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
-            <button class="fold" onclick={() => (showHidden = !showHidden)}>{showHidden ? "▾" : "▸"} Built-ins not in the menus ({notInMenu.length})</button>
+            <button class="fold" onclick={() => (showHidden = !showHidden)}>{showHidden ? "▾" : "▸"} Not in the menus ({notInMenu.length})</button>
             {#if showHidden}<div class="list">{#each notInMenu as e (e.uuid + e.kind)}{@render entryRow(e)}{/each}</div>{/if}
           {/if}
         {:else if tab === "backup"}
@@ -1356,6 +1365,7 @@
   .t { color: var(--strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .s { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .chips { margin-top: 4px; display: flex; gap: 4px; }
+  .btns { display: flex; gap: 6px; flex-shrink: 0; }
   .folder { display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 10px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
   .folder .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .iconbtn { border: 0; background: transparent; color: var(--muted); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 4px; cursor: pointer; }

@@ -44,4 +44,5 @@ One row per feature, with the issue and branch it came from.
 | Drag apps, glances and activities into the order of the watch's menus (IN.BIN order, applied at disconnect; arrow keys on the handle); CLI installed --all | done in the UI mock; not run on the watch yet | #33 | feat/33-menu-order |
 | Glances have Hide and Show (not-in-menu flag); a Connect IQ app is removed only from its app row | done in the UI mock; Hide of a Connect IQ glance not run on the watch yet | #34 | fix/34-glance-hide |
 | Music providers (e.g. Amazon Music) can be removed; an app whose file is gone shows as removed at the next disconnect | done; not run on the watch for a music provider yet | #35 | fix/35-remove-music-provider |
+| Apps, glances and activities are listed only when they are in a menu; the rest (Connect IQ apps included) under Not in the menus, a Connect IQ app there with Add and Remove | done in the UI mock (view apps-hidden) | #36 | fix/36-drawer-list |
 | fenix 6 Pro | not tested yet | | |
