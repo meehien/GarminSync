@@ -39,6 +39,11 @@ const views = [
   ["dialog", async (p) => { await p.click("nav >> text=Maps"); await p.click(".row:has-text('TopoActive Central Europe') >> text=Remove"); await p.waitForSelector(".dialog"); }],
   ["map-info", async (p) => { await p.click("nav >> text=Maps"); await p.click("text=TopoActive Japan"); await p.waitForSelector(".mapinfo img"); }],
   ["activities", async (p) => { await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking"); }],
+  ["restore-all", async (p) => {
+    // The two activities only on the PC go to the watch with one button, after the question.
+    await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking");
+    await p.click("button:has-text('Restore 2 to the watch')"); await p.waitForSelector(".dialog:has-text('Put 2 activities')");
+  }],
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
   ["garmin-mode", null, true],

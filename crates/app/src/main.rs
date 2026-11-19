@@ -1166,6 +1166,13 @@ async fn activities_list(app: AppHandle, id: String) -> Result<Vec<Activity>, St
                 if summary.as_ref().and_then(|s| s.file_type) != Some(4) {
                     continue;
                 }
+                // The same activity under another name: a watch names what it
+                // takes in its own way, so one restored from another watch
+                // is matched by the time it was recorded.
+                let created = summary.as_ref().and_then(|s| s.created);
+                if created.is_some() && out.iter().any(|a| a.on_watch && a.summary.as_ref().and_then(|s| s.created) == created) {
+                    continue;
+                }
                 let restored = restored.contains(&format!("{unit}|{name}"));
                 out.push(Activity { name, size, id: String::new(), summary, saved: true, on_watch: false, restored });
             }

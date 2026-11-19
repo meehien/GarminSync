@@ -368,6 +368,16 @@
     loadConnectState();
   }
 
+  // Every activity in the folder this watch does not have, e.g. to bring the
+  // activities of another watch over.
+  let restorable = $derived(activities ? activities.filter((a) => !a.on_watch && !a.restored) : []);
+  async function restoreAll() {
+    const n = restorable.length;
+    const name = devices.watches.find((w) => w.id === selected)?.name ?? "the watch";
+    if (!(await askUser(`Put ${n} activit${n === 1 ? "y" : "ies"} from the activity folder on ${name}? These are the ones it does not have; it takes them in when you disconnect it.`, { title: "Restore activities", ok: "Restore" }))) return;
+    await restoreActivities(restorable.map((a) => a.name));
+  }
+
   async function restoreActivities(names) {
     await job("restore", () => invoke("activities_restore", { id: selected, names }));
     note(`${names.length} activit${names.length === 1 ? "y" : "ies"} put in GARMIN/NewFiles: the watch takes ${names.length === 1 ? "it" : "them"} in when it is disconnected`);
@@ -1155,14 +1165,15 @@
           <div class="sect">
             <h2>{["Activities", activities ? `${onWatch.length} on the watch` : ""].filter(Boolean).join(" · ")}</h2>
             <div class="actions">
-              <button class="btn" disabled={!!busy} onclick={sendFit}>Send course or workout…</button>
               {#if notInConnect.length}<button class="btn" disabled={!!busy} onclick={() => uploadActivities(notInConnect.map((a) => a.name))}>Upload {notInConnect.length} to Connect</button>{/if}
+              {#if restorable.length}<button class="btn" disabled={!!busy} onclick={restoreAll} title="Puts every saved activity this watch does not have on it, e.g. from another watch">Restore {restorable.length} to the watch</button>{/if}
               <button class="btn primary" disabled={!!busy || (activities && !unsaved.length && !!settings.activity_folder)} onclick={() => saveActivities()}>Save new to PC</button>
             </div>
           </div>
           <div class="list">
             <div class="row2"><div class="grow"><div class="t">Activity folder</div><div class="s mono">{settings.activity_folder ?? "not chosen"}</div></div><button class="btn" onclick={chooseActivityFolder}>Change</button></div>
             <label class="row2 pick"><div class="grow"><div class="t">Save new activities when the watch connects</div><div class="s">Copies FIT files that are not in the folder yet</div></div><input type="checkbox" checked={!!settings.auto_save_activities} onchange={(e) => setAutoSave(e.currentTarget.checked)} /></label>
+            <div class="row2"><div class="grow"><div class="t">Courses and workouts</div><div class="s">Send puts .fit courses and workouts on the watch, which takes them in when you disconnect it</div></div><button class="btn" disabled={!!busy} onclick={sendFit}>Send…</button></div>
           </div>
           {#if activities?.length}
             <div class="list">
