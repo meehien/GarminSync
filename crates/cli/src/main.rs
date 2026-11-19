@@ -249,6 +249,9 @@ fn print_check(c: &Check, all: bool) {
     let x = &c.xml;
     println!("{} ({}), software {}, maps: {}", x.description, x.part_number, x.software_version,
         match c.map_service().as_str() { s @ ("universal" | "legacy" | "none") => s.to_string(), s => format!("{s} (not supported yet)") });
+    if let Some(e) = &c.map_error {
+        println!("maps not checked: {e}");
+    }
     let offers = c.offers();
     for o in offers.iter().filter(|o| all || o.action == Action::Update) {
         println!(

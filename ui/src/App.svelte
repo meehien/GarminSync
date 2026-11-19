@@ -984,6 +984,7 @@
             {:else}
               <div class="emptybox ok">Everything on the watch is current: software and maps.</div>
             {/if}
+            {#if upd.maps_note}<div class="muted small">Maps not checked, Garmin's map service did not answer ({upd.maps_note}); check again later.</div>{/if}
             {#if upd.apps_note}<div class="muted small">Connect IQ apps not checked: {upd.apps_note}.</div>
             {:else if upd.apps_checked}<div class="muted small">Connect IQ: {upd.apps_checked} app{upd.apps_checked === 1 ? "" : "s"} from the store checked{upd.offers.some((o) => o.key.startsWith("app:")) ? "" : ", all current"}.</div>{/if}
             {#if upd.maps !== "universal" && upd.maps !== "legacy" && upd.maps !== "none"}
@@ -1164,6 +1165,8 @@
             <div class="emptybox">{checking ? "Asking Garmin's map service…" : "Check to see the Garmin maps for this watch."}</div>
           {:else if upd.maps === "none"}
             <div class="emptybox">This watch has no maps.</div>
+          {:else if upd.maps_note}
+            <div class="emptybox warnbox">Garmin's map service did not answer ({upd.maps_note}); check again later.</div>
           {:else if upd.maps !== "universal" && upd.maps !== "legacy"}
             <div class="emptybox warnbox">This watch gets its maps from Garmin's older map service ({upd.maps}), which GarminSync does not support yet.</div>
           {:else}

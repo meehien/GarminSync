@@ -514,6 +514,9 @@ pub struct Check {
     pub map_reinstalls: Vec<UniversalMap>,
     /// Map updates of the older map service (crate::rmu).
     pub legacy: Vec<crate::rmu::LegacyMap>,
+    /// Why the maps were not checked: the map service's error. The software
+    /// check stands without them.
+    pub map_error: Option<String>,
     /// The files in the map folders of the watch ("/" separated, lower case),
     /// when they were looked at (install::look_at_map_files).
     pub present: Option<std::collections::HashSet<String>>,
@@ -534,9 +537,14 @@ impl Check {
 
     /// The map service GarminSync uses for this watch: universal, legacy, or
     /// the type the unit info names when GarminSync has no support for it.
+    /// Whether the watch has maps at all: a watch without map data types (the
+    /// Venu Sq) has none, and the map services are not asked for it.
+    pub fn has_maps(x: &DeviceXml) -> bool {
+        x.data_types.iter().any(|t| t.name.contains("Maps"))
+    }
+
     pub fn map_service(&self) -> String {
-        if !self.xml.data_types.iter().any(|t| t.name.contains("Maps")) {
-            // A watch without map data types (the Venu Sq) has no maps.
+        if !Self::has_maps(&self.xml) {
             "none".into()
         } else if Self::universal_maps(&self.map_type, &self.xml) {
             "universal".into()
@@ -552,13 +560,22 @@ impl Check {
         // Express keeps the XML as it is when the repair fails.
         let xml = if info.xml_repair == "Required" { svc.repair(x).unwrap_or_else(|_| x.clone()) } else { x.clone() };
         let software = svc.software(&xml)?;
-        let (maps, map_reinstalls) = if Self::universal_maps(&info.map_update_type, &xml) {
-            (svc.maps(&xml, false)?, svc.maps(&xml, true)?)
-        } else {
-            (vec![], vec![])
-        };
-        let legacy = if Self::legacy_maps(&info.map_update_type, &xml) { svc.legacy_maps(&xml)? } else { vec![] };
-        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls, legacy, present: None })
+        // A map service that fails (Garmin's older one answers 503 at times)
+        // leaves the maps out of this check, not the software.
+        let (mut maps, mut map_reinstalls, mut legacy, mut map_error) = (vec![], vec![], vec![], None);
+        let has_maps = Self::has_maps(&xml);
+        if has_maps && Self::universal_maps(&info.map_update_type, &xml) {
+            match svc.maps(&xml, false).and_then(|m| Ok((m, svc.maps(&xml, true)?))) {
+                Ok((m, r)) => (maps, map_reinstalls) = (m, r),
+                Err(e) => map_error = Some(format!("{e:#}")),
+            }
+        } else if has_maps && Self::legacy_maps(&info.map_update_type, &xml) {
+            match svc.legacy_maps(&xml) {
+                Ok(l) => legacy = l,
+                Err(e) => map_error = Some(format!("{e:#}")),
+            }
+        }
+        Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls, legacy, map_error, present: None })
     }
 
     /// The maps on the watch, as the service sees them.
@@ -873,6 +890,7 @@ mod tests {
             maps: vec![map("006-U", 1, false), map("006-N", 0, false), map("006-R", 1, true), map("006-W", 3, false)],
             map_reinstalls: vec![map("006-R", 1, true), map("006-U", 1, true)],
             legacy: vec![],
+            map_error: None,
             present: Some(["garmin/m.img".to_string()].into_iter().collect()),
         };
         assert!(Check::universal_maps("UniversalDetect", &check.xml));

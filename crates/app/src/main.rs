@@ -59,6 +59,9 @@ struct UpdateList {
     /// Why the Connect IQ apps were not checked (not signed in, or the
     /// error), empty when they were.
     apps_note: String,
+    /// Why the maps were not checked (the map service's error), empty when
+    /// they were.
+    maps_note: String,
     /// Offers to install without asking: files the installed maps need
     /// that are missing and were not put back before.
     auto_repair: Vec<String>,
@@ -381,7 +384,7 @@ async fn check_updates(app: AppHandle, st: State<'_, AppState>, id: String) -> R
             }
             Err(e) => (e, 0),
         };
-        Ok(UpdateList { offers, maps, apps_note, auto_repair, apps_checked })
+        Ok(UpdateList { offers, maps, apps_note, maps_note: c.map_error.clone().unwrap_or_default(), auto_repair, apps_checked })
     })
     .await
     .map_err(err)?
