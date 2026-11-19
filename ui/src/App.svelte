@@ -1150,7 +1150,7 @@
     <section class="output">
       <div class="ohead"><span>Output</span><button class="iconbtn" aria-label="Close output" onclick={() => (outputOpen = false)}><Icon name="x" size={14} /></button></div>
       {#if busy}<div class="prog"><i style="width:{busyPct ?? 100}%" class:ind={busyPct == null}></i></div>{/if}
-      <div class="lines mono">{#each [...log].reverse() as l}<div>{l}</div>{/each}</div>
+      <div class="lines mono">{#each [...log].reverse() as l}<div class:err={/^\S+ error: /.test(l)}>{l}</div>{/each}</div>
     </section>
   {/if}
 
@@ -1298,7 +1298,7 @@
   .emptybox { padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
   .emptybox.ok { color: var(--ok); border-color: #2f6b45; }
   .emptybox.warnbox { color: var(--warn); border-color: #6b5b00; }
-  .errorbox { padding: 10px 12px; border: 1px solid var(--bad); border-radius: 6px; }
+  .errorbox { padding: 10px 12px; border: 1px solid var(--bad); border-radius: 6px; user-select: text; }
   .errorbox strong { color: var(--bad); }
   .small { font-size: 12px; }
   .seg { display: flex; align-items: center; gap: 8px; }
@@ -1341,6 +1341,7 @@
   .prog i { display: block; height: 100%; background: var(--accent-2); transition: width 0.2s; }
   .prog i.ind { opacity: 0.4; }
   .lines { flex: 1; overflow: auto; padding: 2px 12px 6px; color: var(--muted); font-size: 11px; line-height: 1.6; user-select: text; }
+  .lines .err { color: var(--bad); }
 
   .status { height: 22px; flex: none; display: flex; align-items: center; justify-content: space-between; background: var(--side); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
   .status .l, .status .r { display: flex; align-items: center; gap: 4px; height: 100%; min-width: 0; }

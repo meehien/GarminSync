@@ -42,19 +42,32 @@ const views = [
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
   ["garmin-mode", null, true],
+  ["error", async (p) => {
+    await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
+    await p.locator("button.primary", { hasText: "Install" }).first().click();
+    // The list has an app update and maps, so registration and the download
+    // are asked first: each question is answered with its main button.
+    while (!(await p.$(".errorbox"))) {
+      await p.waitForSelector(".dialog, .errorbox");
+      if (await p.$(".dialog")) await p.locator(".dialog button.primary, .dialog button.danger").first().click();
+    }
+    // The error is also a line of its own in the output, in red, to copy from.
+    await p.waitForSelector(".output .lines .err");
+  }, false, true],
 ];
 
 srv.listen(0, "127.0.0.1", async () => {
   const url = `http://127.0.0.1:${srv.address().port}/`;
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
   let failed = 0;
-  for (const [name, setup, garminMode] of views) {
+  for (const [name, setup, garminMode, mockFail] of views) {
     const ctx = await b.newContext({ viewport: { width: 520, height: 820 }, deviceScaleFactor: 1 });
     const p = await ctx.newPage();
     const errs = [];
     p.on("pageerror", (e) => errs.push(e.message));
     p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
     if (garminMode) await p.addInitScript(() => { window.GARMIN_MODE = 1; });
+    if (mockFail) await p.addInitScript(() => { window.MOCK_FAIL = 1; });
     await p.goto(url);
     await p.waitForSelector(".devices .dev");
     // A step that fails still gets its screenshot and the page's errors.

@@ -61,6 +61,7 @@ window.__TAURI_INTERNALS__ = {
       case "get_keys": return { client_id: "EXPRESS", sso_app_id: "GARMIN_EXPRESS", di_client_id: "EXPRESS_PC", upload_client_id: "express-windows", consumer_key: "00000000-0000-0000-0000-000000000000", consumer_secret: "mock-secret-value-for-screenshots", download_salt: "mocksalt", source: "Garmin Express 7.29.1.0" };
       case "data_dir": return "D:\\Tools\\GarminSync\\GarminSyncData";
       case "set_settings": return null;
+      case "install": if (window.MOCK_FAIL) throw "create folder MEDIA: Unspecified error (0x80004005)"; return null;
       case "plugin:event|listen": return 1;
       default: return null;
     }
