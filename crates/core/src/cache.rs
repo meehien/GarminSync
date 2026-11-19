@@ -35,6 +35,9 @@ pub fn fetch(file: &Remote, salt: &str, progress: &mut dyn FnMut(u64, u64)) -> R
     let name = first.split('?').next().unwrap_or(first).rsplit('/').next().unwrap_or("file").to_string();
     let p = d.join(&name);
     if p.exists() && md5_of(&p).map(|m| m.eq_ignore_ascii_case(&file.md5)).unwrap_or(false) {
+        // A file in the cache counts as downloaded, so that the progress of
+        // the whole install still adds up.
+        progress(file.size, file.size);
         return Ok(p);
     }
     fs::create_dir_all(&d)?;

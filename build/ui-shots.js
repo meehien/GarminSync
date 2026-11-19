@@ -42,6 +42,30 @@ const views = [
   ["backup", async (p) => { await p.click("nav >> text=Backup"); }],
   ["settings", async (p) => { await p.click("[aria-label=Settings]"); }],
   ["garmin-mode", null, true],
+  ["progress", async (p) => {
+    await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
+    await p.locator("button.primary", { hasText: "Install" }).first().click();
+    while (!(await p.$(".status .sbtn .spin, .status button:has-text('Downloading'), .status button:has-text('Copying')"))) {
+      await p.waitForSelector(".dialog, .status button:has-text('Copying'), .status button:has-text('Downloading')");
+      if (await p.$(".dialog")) await p.locator(".dialog button.primary, .dialog button.danger").first().click();
+    }
+    // Per file events as the install sends them: each file's bytes start at 0
+    // again. The bar of the whole install may only go up.
+    const ev = [];
+    for (const [part, files] of [["System Software", [78000000, 726701]], ["Etyp DA69900.sid", [1735829]], ["Garmin Ski Map", [43700000]]]) {
+      for (const stage of ["download", "transfer"]) for (const total of files) for (const f of [0, 0.5, 1]) ev.push({ job: "install", stage, part, done: Math.round(total * f), total, message: "" });
+      ev.push({ job: "install", stage: "installed", part, done: 1, total: 1, message: "" });
+    }
+    let last = -1;
+    for (const e of ev.slice(0, -10)) {
+      await p.evaluate((e) => window.mockEmit(e), e);
+      const t = await p.locator(".status button", { hasText: "%" }).first().textContent();
+      const pct = Number(t.match(/(\d+)%/)[1]);
+      if (pct < last) throw new Error(`progress went back from ${last}% to ${pct}% at ${e.part} ${e.stage} ${e.done}/${e.total}`);
+      last = pct;
+    }
+    if (last < 40) throw new Error("progress only reached " + last + "%");
+  }, false, false, true],
   ["error", async (p) => {
     await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
     await p.locator("button.primary", { hasText: "Install" }).first().click();
@@ -60,7 +84,7 @@ srv.listen(0, "127.0.0.1", async () => {
   const url = `http://127.0.0.1:${srv.address().port}/`;
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
   let failed = 0;
-  for (const [name, setup, garminMode, mockFail] of views) {
+  for (const [name, setup, garminMode, mockFail, mockProgress] of views) {
     const ctx = await b.newContext({ viewport: { width: 520, height: 820 }, deviceScaleFactor: 1 });
     const p = await ctx.newPage();
     const errs = [];
@@ -68,6 +92,7 @@ srv.listen(0, "127.0.0.1", async () => {
     p.on("console", (m) => m.type() === "error" && errs.push(m.text()));
     if (garminMode) await p.addInitScript(() => { window.GARMIN_MODE = 1; });
     if (mockFail) await p.addInitScript(() => { window.MOCK_FAIL = 1; });
+    if (mockProgress) await p.addInitScript(() => { window.MOCK_PROGRESS = 1; });
     await p.goto(url);
     await p.waitForSelector(".devices .dev");
     // A step that fails still gets its screenshot and the page's errors.

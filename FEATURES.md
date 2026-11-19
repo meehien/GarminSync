@@ -51,3 +51,4 @@ One row per feature, with the issue and branch it came from.
 | Errors can be selected in the red box and are red lines in the output | done in the UI mock (view error) | #39 | fix/39-copy-errors |
 | The title bar logo and every icon size show the same mark (tile, shaded triangle, sync ring from 24 px) | done | #40 | fix/40-icon-match |
 | Maps of Garmin's older map service (LegacyRmu, or UniversalDetect without PreProgrammedNamedMaps): updates listed in Updates and Maps, installed as Express does (download, activate, delete the replaced files, write map, additions, unlocks, .express) | done; Garmin Ski Map 2026.20 installed on the fenix 6 Pro Solar | #41 | feat/41-legacy-maps |
+| One progress bar for the whole install (files added up per phase, item i of n in the status bar) | done in the UI mock (view progress) | #42 | fix/42-install-progress |

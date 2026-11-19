@@ -567,6 +567,25 @@
 
   /// Installs offers. Maps are large and change what is on the watch, so
   /// they are confirmed first.
+  // The progress of a whole install: the events come per file (its download,
+  // then its copy to the watch), so each phase adds up the files it has
+  // finished. A file starts when the bytes done go back or the size changes.
+  // Every item counts twice (downloaded and copied), store apps once as only
+  // their copy reports progress.
+  let run = $state(null);
+  function startRun(list) {
+    run = { total: list.reduce((a, o) => a + o.size * (o.key.startsWith("app:") ? 1 : 2), 0), count: list.length, finished: 0, done: 0, base: {}, last: {} };
+  }
+  function countRun(p) {
+    if (!run || p.job !== "install") return;
+    if (p.stage === "installed") run.finished += 1;
+    if (p.stage !== "download" && p.stage !== "transfer") return;
+    const l = run.last[p.stage];
+    if (l && (p.done < l.done || p.total !== l.total || p.part !== l.part)) run.base[p.stage] = (run.base[p.stage] ?? 0) + l.total;
+    run.last[p.stage] = { done: p.done, total: p.total, part: p.part };
+    run.done = ["download", "transfer"].reduce((a, s) => a + (run.base[s] ?? 0) + (run.last[s]?.done ?? 0), 0);
+  }
+
   async function installOffers(list) {
     const appsIn = list.filter((o) => o.key.startsWith("app:"));
     if (appsIn.length) {
@@ -598,6 +617,7 @@
     }
     error = "";
     outputOpen = true;
+    startRun(list);
     busy = { job: "install", stage: "start", part: "", done: 0, total: 1, message: "" };
     try {
       await invoke("install", { id: selected, keys: list.map((o) => o.key) });
@@ -608,6 +628,7 @@
       fail(e, "install");
     }
     busy = null;
+    run = null;
   }
 
   async function scanApps() {
@@ -702,6 +723,7 @@
       }),
       listen("progress", (e) => {
         const p = e.payload;
+        countRun(p);
         // The sign-in window's pages go to the output only (host and path).
         if (p.job === "sign-in") return note("sign-in page: " + p.part);
         if (p.stage === "deleted") return note("deleted " + p.part);
@@ -721,7 +743,7 @@
     !busy
       ? ""
       : busy.job === "install"
-        ? `${busy.stage === "download" ? "Downloading" : "Copying"} ${busy.part}`
+        ? `${busy.stage === "download" ? "Downloading" : "Copying"} ${busy.part}${run?.count > 1 ? ` · ${Math.min(run.finished + 1, run.count)} of ${run.count}` : ""}`
         : busy.job === "app"
           ? `Installing ${busy.part}`
           : busy.job === "backup"
@@ -730,7 +752,13 @@
               ? `Copying ${busy.part}`
               : "Working",
   );
-  let busyPct = $derived(busy && busy.total > 0 ? Math.round((100 * busy.done) / busy.total) : null);
+  let busyPct = $derived(
+    busy?.job === "install" && run?.total > 0
+      ? Math.min(100, Math.round((100 * run.done) / run.total))
+      : busy && busy.total > 0
+        ? Math.round((100 * busy.done) / busy.total)
+        : null,
+  );
 </script>
 
 <div class="frame">

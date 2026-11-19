@@ -1,6 +1,9 @@
 // Stand-in for the Tauri backend so the built UI can be checked in a browser
 // (build/ui-shots.js). Data shaped like a real Fenix 9 with two updates.
 let cbs = {}, n = 0;
+// The handlers of "progress", so that a check can send events (mockEmit).
+const progressHandlers = [];
+window.mockEmit = (payload) => progressHandlers.forEach((h) => cbs[h]?.({ event: "progress", id: 0, payload }));
 const offer = (o) => ({ map: false, installed: null, notes: [], target: "", needed_by: [], missing: false, shares_with: [], removable: !!o.map, key: o.map ? `map:${o.part}` : o.part, ...o });
 const updateList = { maps: "universal", apps_note: "", auto_repair: [], apps_checked: 6, offers: [
   offer({ part: "006-V4955-00", name: "fenix 9 Pro Solar, 47mm - System Software Bundle", installed: "6.74", offered: "6.80", action: "Update", size: 78726701, target: "Garmin/GUPDATE.GSP" }),
@@ -61,8 +64,8 @@ window.__TAURI_INTERNALS__ = {
       case "get_keys": return { client_id: "EXPRESS", sso_app_id: "GARMIN_EXPRESS", di_client_id: "EXPRESS_PC", upload_client_id: "express-windows", consumer_key: "00000000-0000-0000-0000-000000000000", consumer_secret: "mock-secret-value-for-screenshots", download_salt: "mocksalt", source: "Garmin Express 7.29.1.0" };
       case "data_dir": return "D:\\Tools\\GarminSync\\GarminSyncData";
       case "set_settings": return null;
-      case "install": if (window.MOCK_FAIL) throw "create folder MEDIA: Unspecified error (0x80004005)"; return null;
-      case "plugin:event|listen": return 1;
+      case "install": if (window.MOCK_FAIL) throw "create folder MEDIA: Unspecified error (0x80004005)"; return window.MOCK_PROGRESS ? new Promise(() => {}) : null;
+      case "plugin:event|listen": if (args.event === "progress") progressHandlers.push(args.handler); return 1;
       default: return null;
     }
   },
