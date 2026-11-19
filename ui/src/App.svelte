@@ -1338,7 +1338,8 @@
 {/snippet}
 
 <style>
-  .frame { height: 100%; display: flex; flex-direction: column; border: 1px solid #3c3c3c; }
+  /* No border of its own: Windows 11 draws the rounded corners and the 1 px border of the window, as for Explorer. */
+  .frame { height: 100%; display: flex; flex-direction: column; }
   .titlebar { height: 32px; flex: none; display: flex; align-items: center; background: var(--title); border-bottom: 1px solid var(--line); }
   .titlebar .app { display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--strong); font-size: 12px; white-space: nowrap; }
   .center { flex: 1; display: flex; justify-content: center; min-width: 0; padding: 0 8px; }

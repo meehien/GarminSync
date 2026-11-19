@@ -61,3 +61,4 @@ One row per feature, with the issue and branch it came from.
 | A failing map service leaves the maps out of the check (note in Updates, Maps and the CLI), not the software; watches without map data types are not asked | done; Venu Sq check without the map service | #49 | fix/49-map-service-error |
 | Each update has its own Install (Put back for a missing file, Reinstall), the top button installs all | done in the UI mock (view install-one) | #50 | feat/50-install-one |
 | Registration asked only for Connect IQ updates (their own Register button); Install all leaves them out while the watch is not registered | done in the UI mock (view register) | #51 | fix/51-registration |
+| Window corners and border from Windows 11 (no border of the page), dark theme for the dark border of Explorer | done; not seen on the desktop yet | #52 | fix/52-window-border |

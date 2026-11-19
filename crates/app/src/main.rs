@@ -1498,12 +1498,16 @@ fn main() {
             folders: Mutex::new(None),
         })
         .setup(move |app| {
-            // Frameless: the title bar is part of the page. The web view keeps
-            // its profile in GarminSyncData as well so that nothing goes to %LOCALAPPDATA%.
+            // Frameless: the title bar is part of the page. With the shadow
+            // Windows 11 draws the rounded corners and the border, and the dark
+            // theme makes that border the dark one Explorer has. The web view
+            // keeps its profile in GarminSyncData as well so that nothing goes
+            // to %LOCALAPPDATA%.
             let mut b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
                 .title("GarminSync")
                 .decorations(false)
                 .shadow(true)
+                .theme(Some(tauri::Theme::Dark))
                 .visible(false)
                 .inner_size(520.0, 820.0)
                 .min_inner_size(440.0, 600.0);
