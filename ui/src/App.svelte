@@ -440,8 +440,19 @@
     loadMusic();
   }
 
+  // The courses and workouts of the watch go into the activity folder, from
+  // where Send can put them on another watch.
+  async function saveFit() {
+    if (!settings.activity_folder) await chooseActivityFolder();
+    if (!settings.activity_folder) return;
+    await job("fit", async () => {
+      const [c, w] = await invoke("fit_save", { id: selected });
+      note(c + w ? `${c} course${c === 1 ? "" : "s"} and ${w} workout${w === 1 ? "" : "s"} saved to ${settings.activity_folder}` : "the folder has the watch's courses and workouts already");
+    });
+  }
+
   async function sendFit() {
-    const picked = await open({ multiple: true, filters: [{ name: "Courses and workouts", extensions: ["fit"] }] });
+    const picked = await open({ multiple: true, defaultPath: settings.activity_folder ?? undefined, filters: [{ name: "Courses and workouts", extensions: ["fit"] }] });
     const paths = picked ? (Array.isArray(picked) ? picked : [picked]) : [];
     if (!paths.length) return;
     await job("send", () => invoke("send_fit", { id: selected, paths }));
@@ -1173,7 +1184,7 @@
           <div class="list">
             <div class="row2"><div class="grow"><div class="t">Activity folder</div><div class="s mono">{settings.activity_folder ?? "not chosen"}</div></div><button class="btn" onclick={chooseActivityFolder}>Change</button></div>
             <label class="row2 pick"><div class="grow"><div class="t">Save new activities when the watch connects</div><div class="s">Copies FIT files that are not in the folder yet</div></div><input type="checkbox" checked={!!settings.auto_save_activities} onchange={(e) => setAutoSave(e.currentTarget.checked)} /></label>
-            <div class="row2"><div class="grow"><div class="t">Courses and workouts</div><div class="s">Send puts .fit courses and workouts on the watch, which takes them in when you disconnect it</div></div><button class="btn" disabled={!!busy} onclick={sendFit}>Send…</button></div>
+            <div class="row2"><div class="grow"><div class="t">Courses and workouts</div><div class="s">Save copies the watch's into the activity folder; Send puts .fit files on a watch, which takes them in at disconnect</div></div><span class="btns"><button class="btn" disabled={!!busy} onclick={saveFit}>Save</button><button class="btn" disabled={!!busy} onclick={sendFit}>Send…</button></span></div>
           </div>
           {#if activities?.length}
             <div class="list">
@@ -1356,7 +1367,7 @@
   .t { color: var(--strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .s { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
   .chips { margin-top: 4px; display: flex; gap: 4px; }
-  .row .btns { display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0; }
+  .row .btns, .row2 .btns { display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0; }
   .folder { display: flex; gap: 8px; align-items: center; padding: 6px 8px 6px 10px; border: 1px dashed var(--line-2); border-radius: 6px; color: var(--muted); font-size: 12px; }
   .folder .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
   .iconbtn { border: 0; background: transparent; color: var(--muted); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 4px; cursor: pointer; }

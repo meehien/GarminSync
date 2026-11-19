@@ -39,6 +39,12 @@ const views = [
   ["dialog", async (p) => { await p.click("nav >> text=Maps"); await p.click(".row:has-text('TopoActive Central Europe') >> text=Remove"); await p.waitForSelector(".dialog"); }],
   ["map-info", async (p) => { await p.click("nav >> text=Maps"); await p.click("text=TopoActive Japan"); await p.waitForSelector(".mapinfo img"); }],
   ["activities", async (p) => { await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking"); }],
+  ["fit-save", async (p) => {
+    // Save copies the watch's courses and workouts into the activity folder.
+    await p.click("nav >> text=Activities"); await p.waitForSelector("text=Courses and workouts");
+    await p.locator(".row2", { hasText: "Courses and workouts" }).locator("button", { hasText: "Save" }).click();
+    await p.waitForSelector(".output :text('2 courses and 1 workout saved')");
+  }],
   ["restore-all", async (p) => {
     // The two activities only on the PC go to the watch with one button, after the question.
     await p.click("nav >> text=Activities"); await p.waitForSelector("text=Hiking");

@@ -1320,6 +1320,55 @@ async fn activities_restore(app: AppHandle, id: String, names: Vec<String>) -> R
     .map_err(err)?
 }
 
+/// Saves the courses and workouts of the watch into Courses and Workouts in
+/// the activity folder: the folders GarminDevice.xml gives for FIT file
+/// types 6 (course) and 5 (workout) going out of the watch. Files the folder
+/// has already (same name and size) are left out. Returns (courses,
+/// workouts) saved.
+#[tauri::command]
+async fn fit_save(app: AppHandle, id: String) -> Result<(usize, usize), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<AppState>();
+        let folder = PathBuf::from(st.settings.lock().unwrap().activity_folder.clone().ok_or("choose an activity folder first")?);
+        let dev = mtp::Device::open(&id, false).map_err(err)?;
+        let x = read_xml(&dev, &id)?;
+        let mut todo: Vec<(usize, PathBuf, mtp::Object)> = Vec::new();
+        for (k, (kind, sub)) in [("FIT_TYPE_6", "Courses"), ("FIT_TYPE_5", "Workouts")].into_iter().enumerate() {
+            let out = folder.join(sub);
+            let dirs: Vec<&str> =
+                x.data_types.iter().filter(|t| t.name == kind && matches!(t.direction.as_str(), "OutputFromUnit" | "InputOutput")).map(|t| t.path.as_str()).collect();
+            for d in dirs {
+                for (p, o) in dev.walk(d).map_err(err)? {
+                    if o.is_folder || !p.to_ascii_lowercase().ends_with(".fit") {
+                        continue;
+                    }
+                    if std::fs::metadata(out.join(&o.name)).map(|m| Some(m.len()) == o.size).unwrap_or(false) {
+                        continue;
+                    }
+                    todo.push((k, out.clone(), o));
+                }
+            }
+        }
+        let total: u64 = todo.iter().map(|(_, _, o)| o.size.unwrap_or(0)).sum();
+        let mut done = 0u64;
+        let mut counts = (0, 0);
+        for (i, (k, out, o)) in todo.iter().enumerate() {
+            std::fs::create_dir_all(out).map_err(err)?;
+            let part = out.join(format!("{}.part", o.name));
+            let mut f = std::io::BufWriter::new(std::fs::File::create(&part).map_err(err)?);
+            let label = format!("{} ({}/{})", o.name, i + 1, todo.len());
+            dev.read_to(&o.id, &mut f, &mut |n| emit(&app, "fit", "transfer", &label, done + n, total, "")).map_err(err)?;
+            drop(f);
+            std::fs::rename(&part, out.join(&o.name)).map_err(err)?;
+            done += o.size.unwrap_or(0);
+            if *k == 0 { counts.0 += 1 } else { counts.1 += 1 }
+        }
+        Ok(counts)
+    })
+    .await
+    .map_err(err)?
+}
+
 /// Sends courses and workouts (.fit) to the watch; it imports them from
 /// GARMIN/NewFiles when it is disconnected.
 #[tauri::command]
@@ -1456,6 +1505,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             data_dir,
             forget_watch,
+            fit_save,
             get_settings,
             set_backup_folder,
             set_app_folders,

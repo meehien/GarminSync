@@ -55,3 +55,4 @@ One row per feature, with the issue and branch it came from.
 | Watches can be removed from the list (x on each card, asked first); a connected one stays off until it is plugged in again | done in the UI mock (view forget) | #43 | feat/43-forget-watch |
 | `GarminSync-cli bench-write`: write speed to the watch per Write size | done; fenix 6 Pro Solar 9.4 MB/s for 64 KiB to 4 MiB alike (the watch's limit) | #44 | fix/44-write-speed |
 | Restore every saved activity the watch does not have with one button (also matched by time_created, for activities from another watch) | done in the UI mock (view restore-all); not run on a watch yet | #45 | feat/45-restore-all |
+| Courses and workouts of the watch saved into Courses and Workouts in the activity folder (FIT types 6 and 5 out of the watch), Send opens there | done in the UI mock (view fit-save); not run on a watch yet | #46 | feat/46-save-courses |
