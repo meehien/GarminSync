@@ -973,13 +973,13 @@
             <h2>Updates{#if upd}&nbsp;·&nbsp;{updatesOnly.length}{/if}</h2>
             <div class="actions">
               <button class="btn" disabled={checking || !!busy} onclick={check}>{checking ? "Checking…" : "Check"}</button>
-              {#if updatesOnly.length}<button class="btn primary" disabled={!!busy} onclick={() => installOffers(updatesOnly)}>Install {fmtSize(downloadSize)}</button>{/if}
+              {#if updatesOnly.length}<button class="btn primary" disabled={!!busy} onclick={() => installOffers(updatesOnly)}>Install all · {fmtSize(downloadSize)}</button>{/if}
             </div>
           </div>
           {#if upd}
             {#if updatesOnly.length}
               <div class="list">
-                {#each updatesOnly as o (o.key)}{@render offerRow(o, false)}{/each}
+                {#each updatesOnly as o (o.key)}{@render offerRow(o)}{/each}
               </div>
             {:else}
               <div class="emptybox ok">Everything on the watch is current: software and maps.</div>
@@ -994,7 +994,7 @@
             {#if showMore}
               {#if reinstalls.length}
                 <div class="sect"><h2>On the watch&nbsp;·&nbsp;{reinstalls.length}</h2></div>
-                <div class="list">{#each reinstalls as o (o.key)}{@render offerRow(o, true)}{/each}</div>
+                <div class="list">{#each reinstalls as o (o.key)}{@render offerRow(o)}{/each}</div>
               {/if}
             {/if}
           {/if}
@@ -1288,16 +1288,19 @@
   </div>
 {/if}
 
-{#snippet offerRow(o, button)}
+{#snippet offerRow(o)}
   <div class="row">
     <span class:accent={o.action === "Update" && !pend(o)}><Icon name={o.map ? "map" : o.key.startsWith("app:") ? "apps" : "update"} size={18} /></span>
     <div class="grow"><div class="t">{o.name}</div><div class="s mono" title={o.target}>{[o.part, fmtSize(o.size)].join(" · ")}</div>
       {#if o.needed_by.length}<div class="s">Needed by {o.needed_by.length > 3 ? `${o.needed_by.slice(0, 3).join(", ")} and ${o.needed_by.length - 3} more` : o.needed_by.join(", ")}</div>{/if}
       {#if o.notes.length}<div class="s">{o.notes.slice(0, 3).join(" ")}</div>{/if}</div>
     {#if pend(o)}<span class="chip ok" title="The watch takes it in when it is disconnected">{pend(o)}, applied at disconnect</span>
-    {:else if o.missing}<span class="chip warn" title="An installed map needs this file and it is not on the watch">missing</span>
-    {:else}<span class="chip" class:info={o.action === "Update"}>{o.key.startsWith("app:") ? `update to ${o.offered}` : o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>
-      {#if button}<button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.action === "Available" ? "Install" : "Reinstall"}</button>{/if}{/if}
+    {:else}
+      {#if o.missing}<span class="chip warn" title="An installed map needs this file and it is not on the watch">missing</span>
+      {:else}<span class="chip" class:info={o.action === "Update"}>{o.key.startsWith("app:") ? `update to ${o.offered}` : o.action === "Update" ? `${o.installed ?? "new"} → ${o.offered}` : o.offered}</span>{/if}
+      <!-- Each update can be installed on its own; the header installs them all. -->
+      <button class="btn" disabled={!!busy} onclick={() => installOffers([o])}>{o.missing ? "Put back" : o.action === "Reinstall" ? "Reinstall" : "Install"}</button>
+    {/if}
   </div>
 {/snippet}
 

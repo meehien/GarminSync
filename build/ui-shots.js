@@ -24,6 +24,14 @@ const srv = http.createServer((q, r) => {
 const views = [
   ["overview", async (p) => { await p.waitForSelector(".tile .big:not(.muted)"); }],
   ["updates", async (p) => { await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row"); }],
+  ["install-one", async (p) => {
+    // A row's own button installs only that update.
+    await p.click("nav >> text=Updates"); await p.waitForSelector(".list .row");
+    await p.locator(".list .row", { hasText: "System Software Bundle" }).locator("button", { hasText: "Install" }).click();
+    await p.waitForFunction(() => window.mockInstalled);
+    const keys = await p.evaluate(() => window.mockInstalled);
+    if (keys.length !== 1) throw new Error("installed " + keys.join(", "));
+  }],
   ["updates-more", async (p) => { await p.click("nav >> text=Updates"); await p.click("text=Show what can be reinstalled"); await p.waitForSelector("text=TopoActive Central Europe"); }],
   ["apps-hidden", async (p) => {
     await p.click("nav >> text=Apps"); await p.waitForSelector("text=ECG App");

@@ -74,7 +74,7 @@ window.__TAURI_INTERNALS__ = {
       case "set_settings": return null;
       case "fit_save": return [2, 1];
       case "activities_delete": return args.names.length;
-      case "install": if (window.MOCK_FAIL) throw "create folder MEDIA: Unspecified error (0x80004005)"; return window.MOCK_PROGRESS ? new Promise(() => {}) : null;
+      case "install": window.mockInstalled = args.keys; if (window.MOCK_FAIL) throw "create folder MEDIA: Unspecified error (0x80004005)"; return window.MOCK_PROGRESS ? new Promise(() => {}) : null;
       case "plugin:event|listen": if (args.event === "progress") progressHandlers.push(args.handler); return 1;
       default: return null;
     }
