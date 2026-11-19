@@ -49,3 +49,4 @@ One row per feature, with the issue and branch it came from.
 | fenix 6 Pro | not tested yet | | |
 | A folder the watch hides (the Media folder of the apps) is found with the vendor listing before it would be created, so app updates write into it | done; Media found by the vendor listing on the fenix 6 Pro Solar, where the normal one leaves it out | #38 | fix/38-hidden-folder |
 | Errors can be selected in the red box and are red lines in the output | done in the UI mock (view error) | #39 | fix/39-copy-errors |
+| The title bar logo and every icon size show the same mark (tile, shaded triangle, sync ring from 24 px) | done | #40 | fix/40-icon-match |

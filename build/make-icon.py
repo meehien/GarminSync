@@ -1,7 +1,8 @@
 """Draws the app icon into crates/app/icons (icon.png and a multi-size
 icon.ico) and the same mark as ui/public/logo.svg. The mark is a blue
 triangle pointing up (in the spirit of Garmin's delta, not a copy of it) on
-a dark rounded square, with a white sync ring from 48 px up. For depth the
+a dark rounded square, with a white sync ring from 24 px up (16 px is too
+small for it). The title bar's SVG is the same drawing as a vector. For depth the
 triangle is shaded as a pyramid (a lighter left face and a darker right
 face), casts a soft shadow, and the square has a vertical gradient.
 Run from the repository root: python3 build/make-icon.py"""
@@ -15,6 +16,7 @@ TILE_TOP = (52, 52, 56)
 TILE_BOTTOM = (20, 20, 22)
 WHITE = (255, 255, 255)
 SS = 4  # supersampling per axis, for smooth edges
+RING_FROM = 24  # smallest size in px that gets the sync ring
 
 
 def inside_triangle(x, y, n):
@@ -54,9 +56,9 @@ def pixel(x, y, n):
     if not in_rounded_square(x, y, n):
         return None
     if inside_triangle(x, y, n):
-        if n >= 48 and in_ring(x, y, n):
+        if n >= RING_FROM and in_ring(x, y, n):
             return WHITE
-        if n >= 48 and in_ring(x - n * 0.012, y - n * 0.018, n):
+        if n >= RING_FROM and in_ring(x - n * 0.012, y - n * 0.018, n):
             return mix(DARK_FACE, (0, 0, 0), 0.35)  # the ring's shadow
         # Two faces of a pyramid meeting on the line from the apex down the
         # middle; each face gets a little lighter towards the top.
@@ -109,9 +111,28 @@ ico += b"".join(images)
 open("crates/app/icons/icon.ico", "wb").write(ico)
 open("crates/app/icons/icon.png", "wb").write(images[-1])
 
-# The same mark for the title bar, as a vector.
-svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<path d="M8 2.4 8 12.8H2.4z" fill="#269cde"/><path d="M8 2.4 13.6 12.8H8z" fill="#0062a0"/>
+# The same mark for the title bar, as a vector in a 16 x 16 box with the
+# geometry and colours used above.
+def hexc(c):
+    return "#%02x%02x%02x" % c
+
+
+def arc(a0, a1, r, cx=8.0, cy=9.6):
+    p = lambda a: (cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
+    (x0, y0), (x1, y1) = p(a0), p(a1)
+    return "M%.2f %.2fA%.2f %.2f 0 0 1 %.2f %.2f" % (x0, y0, r, r, x1, y1)
+
+
+ring = arc(345, 480, 2.08) + arc(165, 300, 2.08)
+svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{hexc(TILE_TOP)}"/><stop offset="1" stop-color="{hexc(TILE_BOTTOM)}"/></linearGradient>
+<linearGradient id="l" x1="0" y1="2.4" x2="0" y2="12.8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{hexc(mix(LIGHT_FACE, WHITE, 0.147))}"/><stop offset="1" stop-color="{hexc(LIGHT_FACE)}"/></linearGradient>
+<linearGradient id="d" x1="0" y1="2.4" x2="0" y2="12.8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{hexc(mix(DARK_FACE, WHITE, 0.147))}"/><stop offset="1" stop-color="{hexc(DARK_FACE)}"/></linearGradient></defs>
+<rect width="16" height="16" rx="3.52" fill="url(#t)"/>
+<path d="M8 3.12 2.4 13.52H13.6z" fill="#000" opacity=".35"/>
+<path d="M8 2.4 8 12.8H2.4z" fill="url(#l)"/><path d="M8 2.4 13.6 12.8H8z" fill="url(#d)"/>
+<path d="{ring}" transform="translate(.19 .29)" fill="none" stroke="{hexc(mix(DARK_FACE, (0, 0, 0), 0.35))}" stroke-width=".8"/>
+<path d="{ring}" fill="none" stroke="#fff" stroke-width=".8"/>
 </svg>
 """
 open("ui/public/logo.svg", "w").write(svg)

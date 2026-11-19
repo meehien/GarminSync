@@ -1,3 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<path d="M8 2.4 8 12.8H2.4z" fill="#269cde"/><path d="M8 2.4 13.6 12.8H8z" fill="#0062a0"/>
+<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#343438"/><stop offset="1" stop-color="#141416"/></linearGradient>
+<linearGradient id="l" x1="0" y1="2.4" x2="0" y2="12.8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#46abe3"/><stop offset="1" stop-color="#269cde"/></linearGradient>
+<linearGradient id="d" x1="0" y1="2.4" x2="0" y2="12.8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2579ae"/><stop offset="1" stop-color="#0062a0"/></linearGradient></defs>
+<rect width="16" height="16" rx="3.52" fill="url(#t)"/>
+<path d="M8 3.12 2.4 13.52H13.6z" fill="#000" opacity=".35"/>
+<path d="M8 2.4 8 12.8H2.4z" fill="url(#l)"/><path d="M8 2.4 13.6 12.8H8z" fill="url(#d)"/>
+<path d="M10.01 9.06A2.08 2.08 0 0 1 6.96 11.40M5.99 10.14A2.08 2.08 0 0 1 9.04 7.80" transform="translate(.19 .29)" fill="none" stroke="#004068" stroke-width=".8"/>
+<path d="M10.01 9.06A2.08 2.08 0 0 1 6.96 11.40M5.99 10.14A2.08 2.08 0 0 1 9.04 7.80" fill="none" stroke="#fff" stroke-width=".8"/>
 </svg>
