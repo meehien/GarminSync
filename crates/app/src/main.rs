@@ -444,16 +444,24 @@ async fn sign_in(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> 
     if !keys.has_oauth() {
         return Err("Garmin's service keys are missing: import them in Settings first.".into());
     }
+    #[cfg(not(target_os = "macos"))]
     let profile = paths::data_dir().map_err(err)?.join("webview-sso");
+    #[cfg(not(target_os = "macos"))]
     let _ = std::fs::remove_dir_all(&profile);
     let url: tauri::Url = connect::sign_in_url(&lang).parse().map_err(err)?;
     let watch = Mutex::new(connect::TicketWatch::default());
     let h = app.clone();
-    tauri::WebviewWindowBuilder::new(&app, "sso", tauri::WebviewUrl::External(url))
+    let b = tauri::WebviewWindowBuilder::new(&app, "sso", tauri::WebviewUrl::External(url))
         .title("Sign in to Garmin")
-        .inner_size(460.0, 760.0)
-        .data_directory(profile)
-        .on_navigation(move |u| {
+        .inner_size(460.0, 760.0);
+    // A new profile each time: a folder of its own on Windows; on macOS,
+    // where WebKit has no profile folders, a private session that keeps
+    // nothing.
+    #[cfg(not(target_os = "macos"))]
+    let b = b.data_directory(profile);
+    #[cfg(target_os = "macos")]
+    let b = b.incognito(true);
+    b.on_navigation(move |u| {
             // Only host and path go to the log: the query holds the ticket.
             emit(&h, "sign-in", "page", &format!("{}{}", u.host_str().unwrap_or(""), u.path()), 0, 0, "");
             if let Some((ticket, service)) = watch.lock().unwrap().navigated(u.as_str()) {
@@ -1503,17 +1511,28 @@ fn main() {
             // theme makes that border the dark one Explorer has. The web view
             // keeps its profile in GarminSyncData as well so that nothing goes
             // to %LOCALAPPDATA%.
-            let mut b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            let b = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
                 .title("GarminSync")
-                .decorations(false)
-                .shadow(true)
                 .theme(Some(tauri::Theme::Dark))
                 .visible(false)
                 .inner_size(520.0, 820.0)
                 .min_inner_size(440.0, 600.0);
-            if let Ok(d) = &data {
-                b = b.data_directory(d.join("webview"));
-            }
+            #[cfg(not(target_os = "macos"))]
+            let b = {
+                let mut b = b.decorations(false).shadow(true);
+                if let Ok(d) = &data {
+                    b = b.data_directory(d.join("webview"));
+                }
+                b
+            };
+            // macOS: the window's own buttons over the page's title bar, and
+            // WebKit's data where macOS keeps it for the app.
+            #[cfg(target_os = "macos")]
+            let b = b
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                // in the middle of the page's 38 px toolbar (mac.css)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 19.0));
             let w = b.build()?;
             place_window(&w);
             let h = app.handle().clone();

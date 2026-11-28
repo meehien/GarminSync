@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/cli", "crates/app"]
-# The app is Windows only (WPD, WebView2): plain `cargo build/test` covers the rest.
+# The app is built for Windows and macOS (build/): plain `cargo build/test` covers the rest.
 default-members = ["crates/core", "crates/cli"]
 
 [workspace.package]

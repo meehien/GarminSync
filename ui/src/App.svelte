@@ -6,6 +6,12 @@
   import Icon from "./Icon.svelte";
 
   const win = getCurrentWindow();
+  // On macOS the window keeps its own title bar buttons (traffic lights) over
+  // the page's title bar, so the page leaves room for them and has no caption
+  // buttons of its own.
+  const mac = /Macintosh/.test(navigator.userAgent);
+  // what the texts call this computer
+  const host = mac ? "Mac" : "PC";
 
   let devices = $state({ watches: [], garmin_mode: 0, known: [] });
   let selected = $state(null);
@@ -393,7 +399,7 @@
     const n = list.length;
     const unsavedN = list.filter((a) => !a.saved).length;
     const what = n === 1 ? "this activity" : `${n} activities`;
-    const warn = unsavedN ? ` ${unsavedN === n ? (n === 1 ? "It is" : "They are") : `${unsavedN} of them are`} not saved to the PC, so ${unsavedN === 1 ? "it is" : "they are"} gone for good unless Garmin Connect has ${unsavedN === 1 ? "it" : "them"}.` : " The activity folder keeps the saved copies.";
+    const warn = unsavedN ? ` ${unsavedN === n ? (n === 1 ? "It is" : "They are") : `${unsavedN} of them are`} not saved to the ${host}, so ${unsavedN === 1 ? "it is" : "they are"} gone for good unless Garmin Connect has ${unsavedN === 1 ? "it" : "them"}.` : " The activity folder keeps the saved copies.";
     if (!(await askUser(`Delete ${what} from the watch?${warn}`, { title: "Delete activities", ok: "Delete", danger: true }))) return;
     await job("delete", async () => {
       const d = await invoke("activities_delete", { id: selected, names: list.map((a) => a.name) });
@@ -829,19 +835,21 @@
 </script>
 
 <div class="frame">
-  <!-- Title bar: drag area with the caption buttons of Windows 11 (46 x 32). -->
-  <header class="titlebar" data-tauri-drag-region>
+  <!-- Title bar: drag area with the caption buttons of Windows 11 (46 x 32), or macOS's own buttons on the left. -->
+  <header class="titlebar" class:mac data-tauri-drag-region>
     <div class="app" data-tauri-drag-region>
       <img src="/logo.svg" width="16" height="16" alt="" />
       <span data-tauri-drag-region>GarminSync</span>
     </div>
     <div class="center" data-tauri-drag-region>
     </div>
-    <div class="caps">
-      <button aria-label="Minimise" onclick={() => win.minimize()}><Icon name="min" /></button>
-      <button aria-label={maximized ? "Restore" : "Maximise"} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "restore" : "max"} /></button>
-      <button aria-label="Close" class="close" onclick={() => win.close()}><Icon name="close" /></button>
-    </div>
+    {#if !mac}
+      <div class="caps">
+        <button aria-label="Minimise" onclick={() => win.minimize()}><Icon name="min" /></button>
+        <button aria-label={maximized ? "Restore" : "Maximise"} onclick={() => win.toggleMaximize()}><Icon name={maximized ? "restore" : "max"} /></button>
+        <button aria-label="Close" class="close" onclick={() => win.close()}><Icon name="close" /></button>
+      </div>
+    {/if}
   </header>
 
   <!-- Watches -->
@@ -971,7 +979,7 @@
             </button>
             <button class="tile" onclick={() => (tab = "activities")}>
               <h3><Icon name="activity" />Activities {#if unsaved.length && settings.activity_folder}<b class="badge">{unsaved.length}</b>{/if}</h3>
-              {#if activities}<div class="big">{onWatch.length} on the watch</div><div class="sub">{settings.activity_folder ? `${unsaved.length} not saved to the PC` : "Choose a folder to save them"}</div>
+              {#if activities}<div class="big">{onWatch.length} on the watch</div><div class="sub">{settings.activity_folder ? `${unsaved.length} not saved to the ${host}` : "Choose a folder to save them"}</div>
               {:else}<div class="big muted">Looking…</div><div class="sub">&nbsp;</div>{/if}
             </button>
             <button class="tile" onclick={() => (tab = "backup")}><h3><Icon name="backup" />Backup</h3><div class="big">Back up</div><div class="sub">System files or everything</div></button>
@@ -1028,7 +1036,7 @@
                         {#if f.fit === "exact"}<span class="chip ok">built for this watch ({f.built_for})</span>
                         {:else if f.fit === "other"}<span class="chip warn">built for {f.built_for}</span>
                         {:else if f.built_for === "no device in its name"}<span class="chip">no device in its name</span>
-                        {:else}<span class="chip" title="Neither the Connect IQ SDK on this PC nor Garmin's device list knows this device id">built for {f.built_for}, a device GarminSync can not name</span>{/if}
+                        {:else}<span class="chip" title="Neither the Connect IQ SDK on this {host} nor Garmin's device list knows this device id">built for {f.built_for}, a device GarminSync can not name</span>{/if}
                       </div>
                     </div>
                     {#if installedState(f) === "installed"}
@@ -1234,7 +1242,7 @@
                   </div>
                   {#if !a.on_watch}
                     {#if a.restored}<span class="chip ok" title="Put in GARMIN/NewFiles; the watch takes it in when it is disconnected">restored</span>
-                    {:else}<span class="chip">only on the PC</span><button class="btn" disabled={!!busy} onclick={() => restoreActivities([a.name])} title="Puts the saved file back on the watch">Restore</button>{/if}
+                    {:else}<span class="chip">only on the {host}</span><button class="btn" disabled={!!busy} onclick={() => restoreActivities([a.name])} title="Puts the saved file back on the watch">Restore</button>{/if}
                   {:else}
                     {#if typeof inConnect[a.name] === "number"}<span class="chip ok" title="Garmin Connect has this activity">in Connect</span>
                     {:else if inConnect[a.name] === null}<button class="btn" disabled={!!busy} onclick={() => uploadActivities([a.name])}>Upload</button>{/if}

@@ -485,23 +485,51 @@ fn status_error(e: ureq::Error, what: &str) -> anyhow::Error {
 
 /// Where the token is kept: GarminSyncData/garmin-auth.bin, encrypted with
 /// Windows DPAPI for the current user, so a copy of the folder does not carry
-/// a usable token to another account or PC.
+/// a usable token to another account or PC. On macOS it is in the user's
+/// login Keychain instead (service GarminSync, account garmin-auth).
+#[cfg(not(target_os = "macos"))]
 fn auth_file() -> Result<std::path::PathBuf> {
     Ok(crate::paths::data_dir()?.join("garmin-auth.bin"))
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn load_auth() -> Option<Auth> {
     let b = std::fs::read(auth_file().ok()?).ok()?;
     serde_json::from_slice(&unprotect(&b).ok()?).ok()
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn save_auth(a: &Auth) -> Result<()> {
     std::fs::write(auth_file()?, protect(&serde_json::to_vec(a)?)?).context("garmin-auth.bin")
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn sign_out() -> Result<()> {
     match std::fs::remove_file(auth_file()?) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+const KEYCHAIN: (&str, &str) = ("GarminSync", "garmin-auth");
+
+#[cfg(target_os = "macos")]
+pub fn load_auth() -> Option<Auth> {
+    let b = security_framework::passwords::get_generic_password(KEYCHAIN.0, KEYCHAIN.1).ok()?;
+    serde_json::from_slice(&b).ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn save_auth(a: &Auth) -> Result<()> {
+    security_framework::passwords::set_generic_password(KEYCHAIN.0, KEYCHAIN.1, &serde_json::to_vec(a)?).context("Keychain")
+}
+
+#[cfg(target_os = "macos")]
+pub fn sign_out() -> Result<()> {
+    match security_framework::passwords::delete_generic_password(KEYCHAIN.0, KEYCHAIN.1) {
+        // errSecItemNotFound: not signed in
+        Err(e) if e.code() != -25300 => Err(anyhow::Error::new(e).context("Keychain")),
         _ => Ok(()),
     }
 }
@@ -534,12 +562,12 @@ fn unprotect(b: &[u8]) -> Result<Vec<u8>> {
     dpapi(b, false)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn protect(_: &[u8]) -> Result<Vec<u8>> {
     bail!("the sign-in is kept only on Windows (DPAPI)")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn unprotect(_: &[u8]) -> Result<Vec<u8>> {
     bail!("the sign-in is kept only on Windows (DPAPI)")
 }

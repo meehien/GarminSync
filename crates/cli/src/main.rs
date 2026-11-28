@@ -14,7 +14,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// List the MTP devices Windows sees.
+    /// List the MTP devices the system sees.
     Devices,
     /// Ask Garmin's update services what is newer than what the watch has
     /// (software and maps).
@@ -131,7 +131,7 @@ enum Cmd {
     },
     /// Show the keys GarminSync uses (secrets shortened).
     Keys,
-    /// List an object by its WPD id (e.g. o100007A) with its properties and
+    /// List an object by its MTP id (e.g. o100007A) with its properties and
     /// children, the ones the watch hides from the normal listing included.
     LsId {
         id: String,
@@ -165,7 +165,7 @@ enum Cmd {
         #[arg(long)]
         device: Option<String>,
     },
-    /// Print the watches every time Windows reports a device change, until
+    /// Print the watches every time the system reports a device change, until
     /// Ctrl+C (the same notification code the app uses).
     Watch,
     /// Write, replace, read back and delete a file in GARMIN/GarminSync-test.
@@ -263,7 +263,6 @@ fn print_check(c: &Check, all: bool) {
     println!("{} items offered, {} updates", offers.len(), ups);
 }
 
-#[cfg(windows)]
 fn pick(device: &Option<String>) -> Result<garminsync_core::mtp::DeviceInfo> {
     let all = garminsync_core::mtp::devices()?;
     let mut pick: Vec<_> = all
@@ -283,7 +282,6 @@ fn pick(device: &Option<String>) -> Result<garminsync_core::mtp::DeviceInfo> {
     }
 }
 
-#[cfg(windows)]
 fn run(cmd: Cmd) -> Result<()> {
     use std::io::Write;
     use garminsync_core::{dump, mtp};
@@ -562,7 +560,3 @@ fn run(cmd: Cmd) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-fn run(_cmd: Cmd) -> Result<()> {
-    bail!("this build has no device access: use the Windows build, or `check --xml`")
-}

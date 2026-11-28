@@ -16,6 +16,13 @@ sha1 = "0.10"
 hex = "0.4"
 sevenz-rust2 = "0.25"
 
+[target.'cfg(not(windows))'.dependencies]
+# libusb built into the binary, so that nothing has to be installed
+rusb = { version = "0.9", features = ["vendored"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
   "Win32_Foundation",

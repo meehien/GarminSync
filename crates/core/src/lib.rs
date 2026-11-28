@@ -16,9 +16,12 @@ pub mod playlist;
 pub mod rmu;
 pub mod updates;
 
-#[cfg(windows)]
 pub mod dump;
-#[cfg(windows)]
 pub mod install;
+/// MTP: through Windows Portable Devices on Windows, over USB with libusb
+/// elsewhere (macOS has no MTP stack); both have the same calls and ids.
 #[cfg(windows)]
+pub mod mtp;
+#[cfg(not(windows))]
+#[path = "mtp_usb.rs"]
 pub mod mtp;

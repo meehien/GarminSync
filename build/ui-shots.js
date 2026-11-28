@@ -1,7 +1,8 @@
 // Screenshots of the built UI (ui/dist) against build/ui-mock.js, with
 // Chromium: node build/ui-shots.js <out folder>, after `npm install` in ui/
 // (playwright-core is a dev dependency there). CHROMIUM overrides the browser
-// (default /usr/bin/chromium, as in build/Containerfile).
+// (default /usr/bin/chromium, as in build/Containerfile). MAC=1 takes the
+// pictures as the macOS app shows the page, SCALE=2 at twice the pixels.
 const { chromium } = require(require("path").join(__dirname, "..", "ui", "node_modules", "playwright-core"));
 const http = require("http"), fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..", "ui", "dist");
@@ -128,7 +129,9 @@ srv.listen(0, "127.0.0.1", async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROMIUM || "/usr/bin/chromium", args: ["--no-sandbox"] });
   let failed = 0;
   for (const [name, setup, garminMode, mockFail, mockProgress] of views) {
-    const ctx = await b.newContext({ viewport: { width: 520, height: 820 }, deviceScaleFactor: 1 });
+    // MAC=1: as WebKit on macOS reports itself, so the page takes its macOS look
+    const mac = process.env.MAC ? { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)" } : {};
+    const ctx = await b.newContext({ viewport: { width: 520, height: 820 }, deviceScaleFactor: Number(process.env.SCALE || 1), ...mac });
     const p = await ctx.newPage();
     const errs = [];
     p.on("pageerror", (e) => errs.push(e.message));
