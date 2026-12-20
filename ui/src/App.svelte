@@ -880,7 +880,7 @@
       </div>
     {/each}
     {#if devices.watches.length === 0 && devices.known.length === 0}
-      <div class="empty">Connect a watch with its USB cable. It appears here as soon as Windows sees it.</div>
+      <div class="empty">Connect a watch with its USB cable. It appears here as soon as {mac ? "macOS" : "Windows"} sees it.</div>
     {/if}
     {#if devices.garmin_mode > 0}
       <div class="infocard">
@@ -899,7 +899,7 @@
           <div class="row2"><div><div class="t">App folders</div><div class="s">{settings.app_folders.length} folder(s), set in the Apps tab</div></div></div>
           <div class="row2"><div><div class="t">Settings and downloads</div><div class="s mono">{dataDir}</div></div></div>
         </div>
-        <p class="muted small">GarminSync is portable: everything it keeps is in that folder next to the program. Copy the folder to move it.</p>
+        <p class="muted small">{mac ? "GarminSync keeps its settings in that folder and its downloads in the Caches folder of your Library; the Garmin sign-in goes to the Keychain." : "GarminSync is portable: everything it keeps is in that folder next to the program. Copy the folder to move it."}</p>
         <div class="sect">
           <h2>Garmin account</h2>
           {#if account}<button class="btn" onclick={signOut}>Sign out</button>{:else}<button class="btn primary" onclick={signIn}>Sign in…</button>{/if}
@@ -907,7 +907,7 @@
         <div class="list">
           <div class="row2"><div class="grow">
             <div class="t">{account ? account.user : "Not signed in"}</div>
-            <div class="s">{account ? `Signed in ${fmtDay(account.at)}. Needed for Connect IQ app updates.` : "Signing in opens Garmin's own sign-in page in a window. GarminSync keeps only the token it gives, encrypted for your Windows account, in GarminSyncData."}</div>
+            <div class="s">{account ? `Signed in ${fmtDay(account.at)}. Needed for Connect IQ app updates.` : mac ? "Signing in opens Garmin's own sign-in page in a window. GarminSync keeps only the token it gives, in your login Keychain." : "Signing in opens Garmin's own sign-in page in a window. GarminSync keeps only the token it gives, encrypted for your Windows account, in GarminSyncData."}</div>
           </div></div>
         </div>
         <div class="sect">
@@ -930,7 +930,8 @@
           </div>
           <div class="actions">
             {#if keysEdit}<button class="btn primary" onclick={saveKeys}>Save</button>{/if}
-            <button class="btn" onclick={() => importKeys(false)}>Import from Garmin Express</button>
+            <!-- reads an installed Garmin Express for Windows -->
+            {#if !mac}<button class="btn" onclick={() => importKeys(false)}>Import from Garmin Express</button>{/if}
             <button class="btn" onclick={() => importKeys(true)}>Import from folder…</button>
           </div>
           <p class="muted small">{keys.source ? `From ${keys.source}. ` : "Not imported yet. "}These are the values Garmin's services expect from the Express client, the same for every installation. They are needed for signing in and for map downloads, and they stay in garmin-keys.json in the folder above.</p>
