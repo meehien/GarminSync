@@ -22,9 +22,9 @@
 //! face with Express.
 
 use anyhow::{Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InstalledApp {
     pub uuid: String,
     pub name: String,
@@ -102,7 +102,7 @@ fn int_of(fs: &[(u64, Val)], f: u64) -> u64 {
 
 /// One entry of OUT.BIN: a built-in or Connect IQ app, glance, watch face,
 /// music provider or activity.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Entry {
     pub uuid: String,
     pub kind: u64,

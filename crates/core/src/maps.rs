@@ -6,9 +6,9 @@
 //! Maps listed in GarminDevice.xml, or with a .gma, are Garmin's and are
 //! left alone; other .img files were added by the user and can be removed.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MapFile {
     pub file_name: String,
     pub id: String,

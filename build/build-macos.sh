@@ -14,7 +14,9 @@
 # `podman image rm` remove them.
 # The app is ad-hoc signed with the Mac's own codesign (no developer certificate), which is all a locally built app
 # needs to run. The Podman machine is started if it is stopped, and stopped again at the end.
-# Env: PODMAN (default: podman on PATH, else Homebrew's or the podman.io installer's)
+# SLINT=1 also builds "GarminSync Slint.app", the app with the window drawn by Slint (crates/app-slint, with
+# GarminSync-SignIn for Garmin's sign-in page), next to GarminSync.app and in the same .dmg.
+# Env: PODMAN (default: podman on PATH, else Homebrew's or the podman.io installer's), SLINT
 set -e
 OUT=${1:?the folder for GarminSync.app}
 P=${PODMAN:-$(command -v podman || ls /opt/homebrew/bin/podman /opt/podman/bin/podman /usr/local/bin/podman 2>/dev/null | head -1)}
@@ -51,7 +53,7 @@ fi
 "$P" run --rm -i $L -v garminsync-mac-src:/src garminsync-mac-build sh -c 'find /src -mindepth 1 -delete; tar -xf - -C /src' < "$tmp/src.tar"
 # UI, then the app and the CLI; the app bundle is put together in /target/GarminSync.app and comes out as a tar stream
 rm -rf "$tmp/app" && mkdir -p "$tmp/app"
-"$P" run --rm $L -v garminsync-mac-src:/src -v garminsync-mac-sdk:/sdk:ro -v garminsync-mac-cargo:/usr/local/cargo/registry \
+"$P" run --rm $L -e SLINT="${SLINT:-}" -v garminsync-mac-src:/src -v garminsync-mac-sdk:/sdk:ro -v garminsync-mac-cargo:/usr/local/cargo/registry \
   -v garminsync-mac-npm:/root/.npm -v garminsync-mac-target:/target garminsync-mac-build sh -c '
     set -e
     cd /src/ui && npm ci --no-audit --no-fund --loglevel=error >/dev/null && npm run build >/dev/null
@@ -78,12 +80,28 @@ rm -rf "$tmp/app" && mkdir -p "$tmp/app"
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-    tar -C /target -cf - GarminSync.app' | tar -xf - -C "$tmp/app"
+    rm -rf "/target/GarminSync Slint.app"
+    if [ -n "$SLINT" ]; then
+      cargo build -q --release --target aarch64-apple-darwin -p garminsync-slint -p garminsync-sign-in
+      S="/target/GarminSync Slint.app/Contents"
+      mkdir -p "$S/MacOS" "$S/Resources"
+      R=/target/aarch64-apple-darwin/release
+      cp $R/GarminSync-Slint $R/GarminSync-SignIn $R/GarminSync-cli "$S/MacOS/"
+      cp $A/Resources/GarminSync.icns "$S/Resources/"
+      sed -e "s/org.garminsync.app/org.garminsync.slint/" \
+        -e "s#<key>CFBundleExecutable</key><string>GarminSync</string>#<key>CFBundleExecutable</key><string>GarminSync-Slint</string>#" \
+        -e "s#<key>CFBundleName</key><string>GarminSync</string>#<key>CFBundleName</key><string>GarminSync Slint</string>#" \
+        -e "s#<key>CFBundleDisplayName</key><string>GarminSync</string>#<key>CFBundleDisplayName</key><string>GarminSync Slint</string>#" \
+        $A/Info.plist > "$S/Info.plist"
+    fi
+    cd /target && tar -cf - GarminSync*.app' | tar -xf - -C "$tmp/app"
 codesign --force --deep --sign - "$tmp/app/GarminSync.app"
+[ -d "$tmp/app/GarminSync Slint.app" ] && codesign --force --deep --sign - "$tmp/app/GarminSync Slint.app"
 V=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$tmp/app/GarminSync.app/Contents/Info.plist")
 ln -s /Applications "$tmp/app/Applications"
 hdiutil create -quiet -volname GarminSync -srcfolder "$tmp/app" -ov -format UDZO "$tmp/GarminSync-$V-arm64.dmg"
 mkdir -p "$OUT"
-rm -rf "$OUT/GarminSync.app"
+rm -rf "$OUT/GarminSync.app" "$OUT/GarminSync Slint.app"
 mv "$tmp/app/GarminSync.app" "$tmp/GarminSync-$V-arm64.dmg" "$OUT/"
+[ -d "$tmp/app/GarminSync Slint.app" ] && mv "$tmp/app/GarminSync Slint.app" "$OUT/"
 echo "built $OUT/GarminSync.app (the CLI is GarminSync.app/Contents/MacOS/GarminSync-cli) and $OUT/GarminSync-$V-arm64.dmg"

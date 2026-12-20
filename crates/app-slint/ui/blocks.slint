@@ -1,0 +1,898 @@
+// The content of a tab as a list of blocks: section headings with their
+// buttons, lists of rows, tiles, notes and boxes. src/view.rs makes the
+// blocks from the app's state, as the markup of App.svelte does, and the
+// buttons call back through Act with the block's id, the row's key and the
+// button's id.
+
+import { Css, Theme, Icon } from "theme.slint";
+import { Btn, IconBtn, ChipView, Check, Field, Tip } from "widgets.slint";
+
+export struct Chip {
+    text: string,
+    tone: int, // 0 plain, 1 ok, 2 warn, 3 info
+    tip: string,
+}
+
+export struct Button {
+    id: string,
+    text: string,
+    icon: string,
+    primary: bool,
+    danger: bool,
+    enabled: bool,
+    tip: string,
+}
+
+// What ends a row: a chip or a button, in the order of the page.
+export struct End {
+    is-chip: bool,
+    chip: Chip,
+    button: Button,
+}
+
+export struct Fact {
+    k: string,
+    v: string,
+}
+
+// One track of an open playlist.
+export struct TrackItem {
+    num: string,
+    text: string,
+    tip: string,
+    gone: bool,
+    up: bool,
+    enabled: bool,
+}
+
+export struct Row {
+    key: string,
+    icon: string,
+    icon-size: length,
+    accent: bool,
+    title: string,
+    sub: string,
+    sub-mono: bool,
+    sub-tip: string,
+    sub2: string,
+    sub3: string,
+    // the title and its lines open the row's details (.linkish)
+    link: bool,
+    link-tip: string,
+    expanded: bool,
+    // a check box in front (-1: none)
+    check: int,
+    // a check box at the end (-1: none)
+    toggle: int,
+    chips-below: [Chip],
+    ends: [End],
+    // a trailing icon button (the trash of an activity); none without an id
+    trail: Button,
+    // a text field under the title (the keys in Settings)
+    input: bool,
+    input-text: string,
+    // details under the row: 1 a map's facts and coverage picture, 2 a playlist's tracks
+    detail: int,
+    facts: [Fact],
+    image: image,
+    has-image: bool,
+    image-big: bool,
+    image-note: string,
+    hint: string,
+    tracks: [TrackItem],
+}
+
+export struct Tile {
+    id: string,
+    icon: string,
+    title: string,
+    badge: string,
+    big: string,
+    tone: int, // 0 normal, 1 muted, 2 ok
+    sub: string,
+}
+
+export enum Kind {
+    sect, // a section heading (title) with buttons, or a small note (text) next to it
+    list, // rows
+    empty, // a dashed box: tone 1 ok, 2 warning
+    note, // small muted text
+    folder, // an app folder: text, a chip, a remove button (id)
+    pending, // the bar of pending app changes: text and buttons
+    fold, // a fold-out line (id)
+    subhead, // a small heading
+    tiles, // the Overview tiles
+    seg, // the segmented buttons of the music sections: options, selected, a note
+    error, // the red box with selectable text
+    check, // a check box with its label (id, checked)
+    actions, // a row of buttons
+    welcome, // no watch: the big watch icon
+}
+
+export struct Block {
+    kind: Kind,
+    id: string,
+    title: string,
+    text: string,
+    tone: int,
+    mono: bool,
+    checked: bool,
+    tip: string,
+    buttons: [Button],
+    rows: [Row],
+    tiles: [Tile],
+    options: [string],
+    selected: string,
+}
+
+export global Act {
+    // a button: block id, row key, button id
+    callback button(string, string, string);
+    // the title of a row with details
+    callback open(string, string);
+    // a row's check box: block id, row key, checked
+    callback check(string, string, bool);
+    // the text of a row's field: block id, row key, text
+    callback edit(string, string, string);
+    callback tile(string);
+    // a segmented control: block id, option
+    callback seg(string, string);
+    callback fold(string);
+    // a check box block: id, checked
+    callback toggle(string, bool);
+    // a playlist's track: row key, track index, "up" or "remove"
+    callback track(string, int, string);
+    // the coverage picture of a map: row key
+    callback picture(string);
+}
+
+component Buttons inherits HorizontalLayout {
+    in property <string> block;
+    in property <string> row-key;
+    in property <[Button]> list;
+    spacing: 6px;
+    alignment: end;
+    for b in list: Btn {
+        text: b.text;
+        icon: b.icon;
+        primary: b.primary;
+        danger: b.danger;
+        enabled: b.enabled;
+        tip: b.tip;
+        clicked => { Act.button(block, row-key, b.id); }
+    }
+}
+
+component Small inherits Text {
+    font-size: 12px;
+    color: Css.muted;
+    wrap: word-wrap;
+}
+
+// .sect: an h2 with its buttons on the right, or under it when they do
+// not fit beside it (flex-wrap).
+component Sect inherits Rectangle {
+    in property <Block> b;
+    in property <length> avail;
+    property <length> note-w: b.text != "" ? note.preferred-width + 8px : 0;
+    property <length> buttons-w: b.buttons.length > 0 ? measure.preferred-width + 8px : 0;
+    property <bool> wrapped: b.buttons.length > 0 && title.preferred-width + note-w + buttons-w > avail;
+    height: lay.preferred-height;
+    lay := VerticalLayout {
+        padding-top: 4px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            title := Text {
+                text: b.title;
+                font-size: Theme.mac ? 13px : 11px;
+                font-weight: 600;
+                letter-spacing: Theme.mac ? 0 : 0.06 * 11px;
+                color: Theme.mac ? Css.strong : Css.muted;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+                min-width: 0;
+            }
+            note := Text {
+                text: b.text;
+                font-size: 12px;
+                color: Css.muted;
+                vertical-alignment: center;
+                horizontal-alignment: right;
+                overflow: elide;
+                horizontal-stretch: 1;
+                min-width: 0;
+            }
+            if !wrapped && b.buttons.length > 0: Buttons {
+                block: b.id;
+                list: b.buttons;
+            }
+        }
+        if wrapped: Buttons {
+            alignment: start;
+            block: b.id;
+            list: b.buttons;
+        }
+    }
+    // only to measure the buttons
+    measure := Buttons {
+        visible: false;
+        width: 0;
+        height: 0;
+        list: b.buttons;
+    }
+}
+
+// A dashed box (.emptybox, .folder, .infocard): a 1 px border of 3 px
+// dashes with 3 px gaps, as Chromium draws border-style dashed.
+export component Dashed inherits Rectangle {
+    in property <color> line: Css.line-2;
+    property <length> step: 6px;
+    for i in floor(self.width / step): Rectangle {
+        x: i * step;
+        y: 0;
+        width: min(3px, root.width - self.x);
+        height: 1px;
+        background: root.line;
+    }
+    for i in floor(self.width / step): Rectangle {
+        x: i * step;
+        y: root.height - 1px;
+        width: min(3px, root.width - self.x);
+        height: 1px;
+        background: root.line;
+    }
+    for i in floor(self.height / step): Rectangle {
+        x: 0;
+        y: i * step;
+        width: 1px;
+        height: min(3px, root.height - self.y);
+        background: root.line;
+    }
+    for i in floor(self.height / step): Rectangle {
+        x: root.width - 1px;
+        y: i * step;
+        width: 1px;
+        height: min(3px, root.height - self.y);
+        background: root.line;
+    }
+}
+
+component RowView inherits VerticalLayout {
+    in property <string> block;
+    in property <Row> r;
+    in property <bool> last;
+    Rectangle {
+        background: Css.panel;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 10px;
+            alignment: stretch;
+            if r.check >= 0: Check {
+                y: (parent.height - self.height) / 2;
+                checked: r.check == 1;
+                label: r.title;
+                toggled(c) => { Act.check(block, r.key, c); }
+            }
+            if r.icon != "": VerticalLayout {
+                alignment: center;
+                Icon {
+                    name: r.icon;
+                    size: r.icon-size;
+                    color: r.accent ? Css.accent-2 : Css.muted;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0;
+                clip: true;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 0;
+                    title := Text {
+                        text: r.title;
+                        color: Css.strong;
+                        font-size: 13px;
+                        overflow: elide;
+                        font-family: Theme.font;
+                        min-height: 13px * 1.45;
+                        vertical-alignment: center;
+                    }
+                    if r.sub != "": Text {
+                        text: r.sub;
+                        color: Css.muted;
+                        font-size: r.sub-mono ? Theme.mono-size : 12px;
+                        font-family: r.sub-mono ? Theme.mono : Theme.font;
+                        overflow: elide;
+                        min-height: 12px * 1.45;
+                        vertical-alignment: center;
+                    }
+                    if r.sub2 != "": Text {
+                        text: r.sub2;
+                        color: Css.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    if r.sub3 != "": Text {
+                        text: r.sub3;
+                        color: Css.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    if r.input: VerticalLayout {
+                        padding-top: 4px;
+                        Field {
+                            text: r.input-text;
+                            mono: true;
+                            label: r.title;
+                            edited(t) => { Act.edit(block, r.key, t); }
+                        }
+                    }
+                    if r.chips-below.length > 0: HorizontalLayout {
+                        padding-top: 4px;
+                        spacing: 4px;
+                        alignment: start;
+                        for c in r.chips-below: ChipView {
+                            text: c.text;
+                            tone: c.tone;
+                            tip: c.tip;
+                        }
+                    }
+                }
+                if r.link && link.has-hover: Rectangle {
+                    x: title.x;
+                    y: title.y + (title.height + 13px) / 2;
+                    width: min(title.preferred-width, title.width);
+                    height: 1px;
+                    background: Css.strong;
+                }
+                // .linkish: the title and its lines open the details
+                link := TouchArea {
+                    enabled: r.link;
+                    mouse-cursor: pointer;
+                    accessible-role: button;
+                    accessible-label: r.title;
+                    accessible-expandable: true;
+                    accessible-expanded: r.expanded;
+                    accessible-action-default => { if r.link { Act.open(block, r.key); } }
+                    clicked => { if r.link { Act.open(block, r.key); } }
+                    changed has-hover => {
+                        if self.has-hover && r.link {
+                            Tip.show(r.link-tip, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.height);
+                        } else {
+                            Tip.hide(r.link-tip);
+                        }
+                    }
+                }
+            }
+            for e in r.ends: VerticalLayout {
+                alignment: center;
+                if e.is-chip: ChipView {
+                    text: e.chip.text;
+                    tone: e.chip.tone;
+                    tip: e.chip.tip;
+                }
+                if !e.is-chip: Btn {
+                    text: e.button.text;
+                    icon: e.button.icon;
+                    primary: e.button.primary;
+                    danger: e.button.danger;
+                    enabled: e.button.enabled;
+                    tip: e.button.tip;
+                    clicked => { Act.button(block, r.key, e.button.id); }
+                }
+            }
+            if r.trail.id != "": VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: r.trail.icon;
+                    enabled: r.trail.enabled;
+                    tip: r.trail.tip;
+                    label: r.trail.tip;
+                    clicked => { Act.button(block, r.key, r.trail.id); }
+                }
+            }
+            if r.toggle >= 0: Check {
+                y: (parent.height - self.height) / 2;
+                checked: r.toggle == 1;
+                label: r.title;
+                toggled(c) => { Act.check(block, r.key, c); }
+            }
+        }
+    }
+    if r.detail == 1: Rectangle {
+        background: Css.panel;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Css.line;
+        }
+        VerticalLayout {
+            padding-left: 42px;
+            padding-right: 12px;
+            padding-top: 8px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                if r.has-image && !r.image-big: Rectangle {
+                    width: 120px;
+                    height: self.width * r.image.height / max(1, r.image.width);
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: Css.line-2;
+                    clip: true;
+                    Image {
+                        source: r.image;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Act.picture(r.key); }
+                    }
+                }
+                if !r.has-image && r.image-note != "": Small {
+                    width: 120px;
+                    text: r.image-note;
+                }
+                GridLayout {
+                    spacing-horizontal: 10px;
+                    spacing-vertical: 2px;
+                    horizontal-stretch: 1;
+                    for f in r.facts: Row {
+                        Text {
+                            text: f.k;
+                            font-size: 12px;
+                            color: Css.muted;
+                            horizontal-stretch: 0;
+                        }
+                        Text {
+                            text: f.v;
+                            font-size: 12px;
+                            color: Css.text;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+            if r.has-image && r.image-big: Rectangle {
+                height: self.width * r.image.height / max(1, r.image.width);
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Css.line-2;
+                clip: true;
+                Image {
+                    source: r.image;
+                    width: parent.width;
+                    height: parent.height;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Act.picture(r.key); }
+                }
+            }
+            if r.hint != "": Small {
+                text: r.hint;
+            }
+        }
+    }
+    if r.detail == 2: Rectangle {
+        background: Css.panel;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Css.line;
+        }
+        VerticalLayout {
+            padding-left: 40px;
+            padding-right: 12px;
+            padding-top: 4px;
+            padding-bottom: 8px;
+            spacing: 2px;
+            for t[i] in r.tracks: HorizontalLayout {
+                spacing: 8px;
+                min-height: 24px;
+                Text {
+                    text: t.num;
+                    width: 20px;
+                    font-size: 12px;
+                    color: Css.muted;
+                    horizontal-alignment: right;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: t.text;
+                    font-size: 12px;
+                    color: t.gone ? Css.muted : Css.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if t.gone: VerticalLayout {
+                    alignment: center;
+                    ChipView {
+                        text: "not on the watch";
+                        tone: 2;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        glyph: "↑";
+                        label: "Move up";
+                        enabled: t.up && t.enabled;
+                        clicked => { Act.track(r.key, i, "up"); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: "x";
+                        size: 12px;
+                        label: "Remove from the playlist";
+                        enabled: t.enabled;
+                        clicked => { Act.track(r.key, i, "remove"); }
+                    }
+                }
+            }
+            if r.tracks.length == 0: Small {
+                text: "Empty.";
+            }
+        }
+    }
+    if !last: Rectangle {
+        height: 1px;
+        background: Css.line;
+    }
+}
+
+component ListView inherits Rectangle {
+    in property <Block> b;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.tile-border;
+    background: Css.panel;
+    clip: true;
+    VerticalLayout {
+        padding: 1px;
+        for r[i] in b.rows: RowView {
+            block: b.id;
+            r: r;
+            last: i == b.rows.length - 1;
+        }
+    }
+}
+
+component TileView inherits Rectangle {
+    in property <Tile> t;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.tile-border;
+    background: ta.has-hover ? Css.hover : Css.panel;
+    accessible-role: button;
+    accessible-label: t.title;
+    accessible-action-default => { Act.tile(t.id); }
+    VerticalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            padding-bottom: 2px;
+            Icon {
+                name: t.icon;
+                color: Css.strong;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: t.title;
+                font-size: 13px;
+                font-weight: 600;
+                color: Css.strong;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            if t.badge != "": Rectangle {
+                height: 16px;
+                y: (parent.height - self.height) / 2;
+                width: max(16px, bt.preferred-width + 12px);
+                border-radius: 8px;
+                background: Css.accent;
+                bt := Text {
+                    text: t.badge;
+                    font-size: 11px;
+                    color: white;
+                }
+            }
+        }
+        Text {
+            text: t.big;
+            min-height: 17px * 1.45;
+            vertical-alignment: center;
+            font-size: 17px;
+            font-weight: Theme.mac ? 500 : 400;
+            color: t.tone == 1 ? Css.muted : t.tone == 2 ? Css.ok : Css.strong;
+            overflow: elide;
+        }
+        Text {
+            text: t.sub;
+            min-height: 12px * 1.45;
+            vertical-alignment: center;
+            font-size: 12px;
+            color: Css.muted;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Act.tile(t.id); }
+    }
+}
+
+component TilesView inherits Rectangle {
+    in property <Block> b;
+    // two columns, three from 900 px (the @media rule of the grid)
+    property <int> cols: self.width >= 900px - 24px ? 3 : 2;
+    property <length> tw: (self.width - (cols - 1) * 8px) / cols;
+    property <length> th: 97px;
+    height: ceil(b.tiles.length / cols) * (th + 8px) - 8px;
+    for t[i] in b.tiles: TileView {
+        t: t;
+        x: mod(i, cols) * (tw + 8px);
+        y: floor(i / cols) * (th + 8px);
+        width: tw;
+        height: th;
+    }
+}
+
+export component BlockView inherits VerticalLayout {
+    in property <Block> b;
+    // the width of the content, for the headings that wrap their buttons
+    in property <length> avail;
+    if b.kind == Kind.sect: Sect {
+        b: b;
+        avail: avail;
+    }
+    if b.kind == Kind.list: ListView {
+        b: b;
+    }
+    if b.kind == Kind.tiles: TilesView {
+        b: b;
+    }
+    if b.kind == Kind.empty: Dashed {
+        line: b.tone == 1 ? #2f6b45 : b.tone == 2 ? #6b5b00 : Css.line-2;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            Text {
+                text: b.text;
+                font-size: 12px;
+                wrap: word-wrap;
+                color: b.tone == 1 ? Css.ok : b.tone == 2 ? Css.warn : Css.muted;
+            }
+        }
+    }
+    if b.kind == Kind.note: Small {
+        text: b.text;
+        font-family: b.mono ? Theme.mono : Theme.font;
+    }
+    if b.kind == Kind.subhead: Text {
+        text: b.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: Css.text;
+    }
+    if b.kind == Kind.folder: Dashed {
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 8px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 8px;
+            Icon {
+                name: "folder";
+                color: Css.muted;
+                y: (parent.height - self.height) / 2;
+            }
+            // the end of a long path stays in sight (direction: rtl in the CSS)
+            pathbox := Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0;
+                clip: true;
+                path := Text {
+                    x: min(0, parent.width - self.width);
+                    width: self.preferred-width;
+                    text: b.text;
+                    font-size: 12px;
+                    color: Css.muted;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    visible: path.preferred-width > pathbox.width;
+                    x: 0;
+                    width: dots.preferred-width;
+                    background: Css.bg;
+                    dots := Text {
+                        text: "…";
+                        font-size: 12px;
+                        color: Css.muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                ChipView {
+                    text: b.title;
+                }
+            }
+            IconBtn {
+                icon: "x";
+                label: "Remove folder";
+                clicked => { Act.button(b.id, "", "remove"); }
+            }
+        }
+    }
+    if b.kind == Kind.pending: Rectangle {
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: #6b5b00;
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            Text {
+                text: b.text;
+                font-size: 12px;
+                color: Css.warn;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Buttons {
+                block: b.id;
+                list: b.buttons;
+            }
+        }
+    }
+    if b.kind == Kind.fold: HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            height: 20px;
+            width: ft.preferred-width;
+            accessible-role: button;
+            accessible-label: b.text;
+            accessible-action-default => { Act.fold(b.id); }
+            ft := Text {
+                text: b.text;
+                font-size: 12px;
+                color: fta.has-hover ? Css.text : Css.muted;
+                vertical-alignment: center;
+            }
+            fta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Act.fold(b.id); }
+            }
+        }
+    }
+    if b.kind == Kind.seg: HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        Rectangle {
+            border-radius: Theme.mac ? 7px : 0;
+            background: Theme.mac ? rgba(118, 118, 128, 0.24) : transparent;
+            width: sl.preferred-width;
+            height: sl.preferred-height;
+            sl := HorizontalLayout {
+                spacing: Theme.mac ? 0 : 8px;
+                padding: Theme.mac ? 2px : 0;
+                for o in b.options: Rectangle {
+                    height: 22px;
+                    width: st.preferred-width + 20px;
+                    border-radius: Theme.mac ? 5px : 4px;
+                    border-width: Theme.mac ? 0 : 1px;
+                    border-color: o == b.selected ? Css.accent : Css.line-2;
+                    background: o == b.selected ? (Theme.mac ? #636366 : #04395e) : transparent;
+                    accessible-role: button;
+                    accessible-label: o;
+                    accessible-action-default => { Act.seg(b.id, o); }
+                    st := Text {
+                        text: o;
+                        font-size: 12px;
+                        color: o == b.selected ? (Theme.mac ? white : Css.strong) : Css.muted;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { Act.seg(b.id, o); }
+                    }
+                }
+            }
+        }
+        Text {
+            text: b.text;
+            font-size: 12px;
+            color: Css.muted;
+            vertical-alignment: center;
+        }
+    }
+    if b.kind == Kind.error: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: Css.bad;
+        VerticalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            Text {
+                text: "Something went wrong";
+                font-weight: 700;
+                color: Css.bad;
+            }
+            // selectable, to copy the error
+            TextInput {
+                text: b.text;
+                read-only: true;
+                wrap: word-wrap;
+                color: Css.text;
+                font-family: Theme.mono;
+                font-size: Theme.mono-size;
+                selection-background-color: #264f78;
+            }
+        }
+    }
+    if b.kind == Kind.check: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        Check {
+            y: (parent.height - self.height) / 2;
+            checked: b.checked;
+            label: b.text;
+            toggled(c) => { Act.toggle(b.id, c); }
+        }
+        Text {
+            text: b.text;
+            font-size: 12px;
+            color: Css.muted;
+            vertical-alignment: center;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Act.toggle(b.id, !b.checked); }
+            }
+        }
+    }
+    if b.kind == Kind.actions: Buttons {
+        alignment: start;
+        block: b.id;
+        list: b.buttons;
+    }
+    if b.kind == Kind.welcome: VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: "watch";
+                size: 40px;
+                color: Css.muted;
+            }
+        }
+        Text {
+            text: b.text;
+            color: Css.muted;
+            horizontal-alignment: center;
+        }
+    }
+}

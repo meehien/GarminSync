@@ -1,4 +1,4 @@
-// Screenshots of the built UI (ui/dist) against build/ui-mock.js, with
+// Screenshots of the built UI (ui/dist) against build/ui-mock.js and its data, with
 // Chromium: node build/ui-shots.js <out folder>, after `npm install` in ui/
 // (playwright-core is a dev dependency there). CHROMIUM overrides the browser
 // (default /usr/bin/chromium, as in build/Containerfile). MAC=1 takes the
@@ -6,7 +6,7 @@
 const { chromium } = require(require("path").join(__dirname, "..", "ui", "node_modules", "playwright-core"));
 const http = require("http"), fs = require("fs"), path = require("path");
 const root = path.join(__dirname, "..", "ui", "dist");
-const mock = fs.readFileSync(path.join(__dirname, "ui-mock.js"));
+const mock = "window.MOCK_DATA = " + fs.readFileSync(path.join(__dirname, "ui-mock-data.json")) + ";\n" + fs.readFileSync(path.join(__dirname, "ui-mock.js"));
 const out = process.argv[2] || ".";
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 

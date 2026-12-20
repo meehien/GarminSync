@@ -1,0 +1,54 @@
+// The look of the Svelte page (ui/src/app.css, App.svelte and, on macOS,
+// mac.css) in Slint: VS Code "Dark Modern" colours and Windows 11 metrics
+// (32 px title bar, 46x32 caption buttons, 8 px grid, 4-6 px corners), or
+// Apple's dark system colours and metrics on macOS. The colours of the CSS
+// custom properties come from css.slint (made by build.rs from the CSS);
+// the other values are those of the CSS rules.
+
+import { Css } from "css.slint";
+import { IconPaths } from "icons.slint";
+
+export { Css }
+
+export global Theme {
+    out property <bool> mac: Css.mac;
+    // fonts: Segoe UI Variable and Cascadia Mono on Windows, the system font and Menlo on macOS
+    out property <string> font: mac ? "" : "Segoe UI Variable Text";
+    out property <string> mono: mac ? "Menlo" : "Cascadia Mono";
+    out property <length> mono-size: mac ? 11px : 12px;
+    // .btn
+    out property <color> btn: mac ? rgba(255, 255, 255, 0.16) : #313131;
+    out property <color> btn-hover: mac ? rgba(255, 255, 255, 0.21) : #3a3a3a;
+    out property <color> btn-press: mac ? rgba(255, 255, 255, 0.28) : #3a3a3a;
+    out property <color> primary-hover: mac ? #1584f5 : #026ec1;
+    out property <color> danger: mac ? #ff453a : #a1260d;
+    out property <color> danger-hover: mac ? #ff453a : #c42b1c;
+    out property <length> btn-radius: mac ? 6px : 4px;
+    out property <length> btn-height: mac ? 24px : 26px;
+    out property <length> btn-font: mac ? 13px : 12px;
+    // lists, tiles, boxes
+    out property <length> radius: mac ? 10px : 6px;
+    out property <color> tile-border: mac ? rgba(255, 255, 255, 0.06) : Css.line-2;
+    // chips: plain, ok, warn, info
+    out property <color> ok-border: #2f6b45;
+    out property <color> warn-border: #6b5b00;
+    out property <color> info-border: #1b4f7a;
+}
+
+// 16 px stroke icons in the style of VS Code's Codicons (Icon.svelte).
+export component Icon inherits Path {
+    in property <string> name;
+    in property <length> size: 16px;
+    in property <brush> color: Css.text;
+    width: size;
+    height: size;
+    viewbox-width: 16;
+    viewbox-height: 16;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    clip: false;
+    fill: transparent;
+    stroke: color;
+    stroke-width: 1px * size / 16px;
+    commands: IconPaths.get(name);
+}

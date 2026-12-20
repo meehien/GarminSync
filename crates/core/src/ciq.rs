@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow};
 use md5::Digest;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fit {
     /// Built for this watch's part number.
@@ -138,13 +138,14 @@ pub fn fetch_store_devices() -> Result<Vec<u8>> {
     Ok(r.body_mut().with_config().limit(16 << 20).read_to_vec()?)
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Found {
     pub path: PathBuf,
     pub file_name: String,
     /// The name the app gets on the watch (GARMIN/Apps/<name>.prg).
     pub name: String,
-    pub kind: &'static str,
+    /// prg or iq.
+    pub kind: String,
     /// watchface, watch-app, datafield, widget ... from an .iq manifest.
     pub app_type: Option<String>,
     pub fit: Fit,
@@ -300,7 +301,7 @@ fn found(path: &Path, watch: &Watch, devices: &Devices) -> Option<Found> {
                 std::fs::File::open(path).ok().and_then(|mut f| f.read(&mut head).ok()).and_then(|n| prg_uuid(&head[..n]))
             };
             let md5 = std::fs::read(path).ok().map(|b| hex::encode(md5::Md5::digest(&b)));
-            Some(Found { path: path.into(), file_name, name, kind: "prg", app_type: None, fit, built_for, size: meta.len(), modified, uuid, md5, build_size: Some(meta.len()) })
+            Some(Found { path: path.into(), file_name, name, kind: "prg".into(), app_type: None, fit, built_for, size: meta.len(), modified, uuid, md5, build_size: Some(meta.len()) })
         }
         "iq" => {
             let mut uuid = None;
@@ -322,7 +323,7 @@ fn found(path: &Path, watch: &Watch, devices: &Devices) -> Option<Found> {
             let build = if fit == Fit::Exact { iq_build(path, watch.part_number).ok() } else { None };
             let md5 = build.as_ref().map(|(_, b)| hex::encode(md5::Md5::digest(b)));
             let build_size = build.as_ref().map(|(_, b)| b.len() as u64);
-            Some(Found { path: path.into(), file_name, name: stem, kind: "iq", app_type, fit, built_for, size: meta.len(), modified, uuid, md5, build_size })
+            Some(Found { path: path.into(), file_name, name: stem, kind: "iq".into(), app_type, fit, built_for, size: meta.len(), modified, uuid, md5, build_size })
         }
         _ => None,
     }
@@ -377,7 +378,7 @@ pub fn scan(folders: &[PathBuf], watch: &Watch, devices: &Devices) -> Scan {
 /// in GARMIN/Apps.
 pub fn payload(f: &Found, part_number: &str) -> Result<(String, Vec<u8>)> {
     let safe: String = f.name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-    let data = match f.kind {
+    let data = match f.kind.as_str() {
         "iq" => iq_build(&f.path, part_number)?.1,
         _ => std::fs::read(&f.path).with_context(|| f.path.display().to_string())?,
     };

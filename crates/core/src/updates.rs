@@ -451,7 +451,7 @@ impl Service {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     /// The service has a newer version than the watch.
     Update,
@@ -463,7 +463,7 @@ pub enum Action {
 
 /// One line of the update list: a software part (with its metadata entry)
 /// or a map.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Offer {
     pub key: String,
     pub map: bool,
@@ -490,7 +490,7 @@ pub struct Offer {
 }
 
 /// What the map service says about a map, to choose which to install.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MapInfo {
     pub kind: String,
     pub region: String,

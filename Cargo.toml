@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli", "crates/app"]
-# The app is built for Windows and macOS (build/): plain `cargo build/test` covers the rest.
-default-members = ["crates/core", "crates/cli"]
+members = ["crates/core", "crates/cli", "crates/backend", "crates/app", "crates/app-slint", "crates/sign-in"]
+# The Tauri app is built for Windows and macOS (build/): plain `cargo build/test` covers the rest, the Slint app
+# included.
+default-members = ["crates/core", "crates/cli", "crates/backend", "crates/app-slint", "crates/sign-in"]
 
 [workspace.package]
 version = "0.1.0"
