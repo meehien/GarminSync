@@ -92,7 +92,10 @@ impl Api for Mock {
     fn account(&self) -> R<Option<Account>> {
         self.get("account")
     }
-    fn sign_in_start(&self) -> R<()> {
+    fn sign_in_start(&self) -> R<String> {
+        Err("no sign-in in the mock".into())
+    }
+    fn sign_in_finish(&self, _: &str, _: &str) -> R<Account> {
         Err("no sign-in in the mock".into())
     }
     fn sign_out(&self) -> R<()> {

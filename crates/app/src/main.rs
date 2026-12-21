@@ -7,7 +7,10 @@
 //! GARMINSYNC_MOCK=<json> answers from that file instead of the watch
 //! (build/ui-mock-data.json); with GARMINSYNC_SHOT=<view> and
 //! GARMINSYNC_SHOTS=<folder> the app draws that view of the checks into
-//! <folder>/<view>.png and ends (build/slint-shots.sh).
+//! <folder>/<view>.png and ends (build/slint-shots.sh). GARMINSYNC_SHOT=sign-in-page
+//! without a mock opens the sign-in window with the real backend and ends
+//! with "sign-in-page ok <page>" once the web view loaded Garmin's page
+//! (it needs the service keys in GarminSyncData).
 
 mod actions;
 mod api;
@@ -72,6 +75,17 @@ fn main() {
     }
     let k = c.clone();
     spawn(async move { k.startup().await });
+    if mock.is_none() && shot.as_deref() == Some("sign-in-page") {
+        let k = c.clone();
+        spawn(async move {
+            k.clone().sign_in().await;
+            let e = k.st.borrow().error.clone();
+            if !e.is_empty() {
+                println!("sign-in-page ERRORS: {e}");
+                let _ = slint::quit_event_loop();
+            }
+        });
+    }
     let failed = std::rc::Rc::new(std::cell::Cell::new(false));
     if let (Some(view), Some(m)) = (shot, mock) {
         let (k, f) = (c.clone(), failed.clone());

@@ -1,6 +1,6 @@
 //! Compiles the window (ui/app.slint) and, for Windows, puts the app's icon,
 //! its version information and its manifest (app.manifest) into the exe as
-//! resources (windows-resources.rs, shared with GarminSync-SignIn).
+//! resources (windows-resources.rs).
 
 include!("windows-resources.rs");
 

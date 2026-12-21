@@ -25,6 +25,10 @@ pub fn select_backend(api: &Arc<dyn Api>, place: bool) -> Result<(), slint::Plat
         .backend_name(name)
         .with_winit_window_attributes_hook(move |a| {
             let a = a.with_theme(Some(winit::window::Theme::Dark));
+            // the sign-in window (src/sso.rs) is an ordinary window
+            if a.title != "GarminSync" {
+                return a;
+            }
             #[cfg(windows)]
             let a = {
                 use winit::platform::windows::WindowAttributesExtWindows;

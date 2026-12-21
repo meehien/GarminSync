@@ -49,17 +49,17 @@ if [ "$("$P" run --rm $L -v garminsync-mac-sdk:/sdk:ro garminsync-mac-build cat 
     sh -c "find /sdk -mindepth 1 -delete; tar -xf - -C /sdk 2>/dev/null; echo '$SDK' > /sdk/.from"
 fi
 "$P" run --rm -i $L -v garminsync-mac-src:/src garminsync-mac-build sh -c 'find /src -mindepth 1 -delete; tar -xf - -C /src' < "$tmp/src.tar"
-# The app, its sign-in window and the CLI; the app bundle is put together in /target/GarminSync.app and comes out as a tar stream
+# The app and the CLI; the app bundle is put together in /target/GarminSync.app and comes out as a tar stream
 rm -rf "$tmp/app" && mkdir -p "$tmp/app"
 "$P" run --rm $L -v garminsync-mac-src:/src -v garminsync-mac-sdk:/sdk:ro -v garminsync-mac-cargo:/usr/local/cargo/registry \
   -v garminsync-mac-target:/target garminsync-mac-build sh -c '
     set -e
-    cd /src && cargo build -q --release --target aarch64-apple-darwin -p garminsync-app -p garminsync-sign-in -p garminsync-cli
+    cd /src && cargo build -q --release --target aarch64-apple-darwin -p garminsync-app -p garminsync-cli
     V=$(sed -n "s/^version = \"\(.*\)\"/\1/p" Cargo.toml | head -1)
     A=/target/GarminSync.app/Contents
     rm -rf /target/GarminSync.app && mkdir -p $A/MacOS $A/Resources
     R=/target/aarch64-apple-darwin/release
-    cp $R/GarminSync $R/GarminSync-SignIn $R/GarminSync-cli $A/MacOS/
+    cp $R/GarminSync $R/GarminSync-cli $A/MacOS/
     png2icns $A/Resources/GarminSync.icns crates/app/icons/icon.png >/dev/null
     cat > $A/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

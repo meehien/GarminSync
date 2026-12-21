@@ -774,3 +774,17 @@ export component AppWindow inherits Window {
         }
     }
 }
+
+// Garmin's sign-in page: an ordinary window of the system's own frame with
+// the system's web view inside it (src/sso.rs puts it there and keeps it as
+// large as the window).
+export component SignInWindow inherits Window {
+    title: "Sign in to Garmin";
+    icon: @image-url("logo.svg");
+    preferred-width: 460px;
+    preferred-height: 760px;
+    background: white;
+    callback resized();
+    changed width => { root.resized(); }
+    changed height => { root.resized(); }
+}

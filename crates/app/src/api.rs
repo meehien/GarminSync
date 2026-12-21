@@ -24,7 +24,11 @@ pub trait Api: Send + Sync {
     fn device_info(&self, id: &str) -> R<Info>;
     fn check_updates(&self, id: &str) -> R<UpdateList>;
     fn account(&self) -> R<Option<Account>>;
-    fn sign_in_start(&self) -> R<()>;
+    /// Garmin's sign-in page, or why there is none (no service keys).
+    fn sign_in_start(&self) -> R<String>;
+    /// Trades the ticket of the sign-in page for the Connect token.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+    fn sign_in_finish(&self, ticket: &str, service: &str) -> R<Account>;
     fn sign_out(&self) -> R<()>;
     fn device_registered(&self, id: &str) -> R<bool>;
     fn register_device(&self, id: &str) -> R<()>;
@@ -100,8 +104,11 @@ impl Api for Real {
     fn account(&self) -> R<Option<Account>> {
         self.0.account()
     }
-    fn sign_in_start(&self) -> R<()> {
-        self.0.sign_in_start().map(|_| ())
+    fn sign_in_start(&self) -> R<String> {
+        self.0.sign_in_start().map(|s| s.url)
+    }
+    fn sign_in_finish(&self, ticket: &str, service: &str) -> R<Account> {
+        self.0.sign_in_finish(ticket, service)
     }
     fn sign_out(&self) -> R<()> {
         self.0.sign_out()

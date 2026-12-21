@@ -1,13 +1,11 @@
-// The resources of a Windows exe of GarminSync: the icon (icons/icon.ico, which
+// The resources of GarminSync.exe: the icon (icons/icon.ico, which
 // build/make-icon.py draws), the version information with the crate's version,
-// and app.manifest. Included by the build.rs of the app and of
-// GarminSync-SignIn; nothing is done for other targets.
+// and app.manifest. Nothing is done for other targets.
 fn windows_resources(description: &str, file_name: &str) {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
-    let app = if here.ends_with("app") { here.clone() } else { here.join("../app") };
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf();
     let icon = app.join("icons/icon.ico");
     let manifest = app.join("app.manifest");
     println!("cargo:rerun-if-changed={}", icon.display());

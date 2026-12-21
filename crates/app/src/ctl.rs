@@ -104,8 +104,6 @@ pub struct State {
     pub busy_reads: Vec<String>,
     pub dialog: Option<DialogReq>,
     pub run: Option<Run>,
-    /// The sign-in window is open.
-    pub sso: bool,
 }
 
 impl State {
@@ -1001,20 +999,20 @@ impl Ctl {
         self.render();
     }
 
-    /// Opens Garmin's sign-in page in GarminSync-SignIn, the program next to
-    /// this one, and reads what it reports (src/sso.rs).
+    /// Opens Garmin's sign-in page in a window of its own (src/sso.rs), or
+    /// brings that window to the front when it is open.
     pub async fn sign_in(self: Rc<Self>) {
-        if self.st.borrow().sso {
-            self.note("the sign-in window is open");
-            self.render();
+        if crate::sso::is_open() {
+            crate::sso::to_front();
             return;
         }
-        match self.call(|a| a.sign_in_start()).await.and_then(|()| crate::sso::start()) {
+        let opened = match self.call(|a| a.sign_in_start()).await {
+            Ok(url) => crate::sso::open(&url).await,
+            Err(e) => Err(e),
+        };
+        match opened {
             Ok(()) => {
-                let mut s = self.st.borrow_mut();
-                s.sso = true;
-                s.output_open = true;
-                drop(s);
+                self.st.borrow_mut().output_open = true;
                 self.note("sign-in window opened");
             }
             Err(e) => self.fail(&e, "sign-in"),
@@ -1023,6 +1021,7 @@ impl Ctl {
     }
 
     /// What the sign-in window reported: the account, or the error.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
     pub fn signed_in(self: &Rc<Self>, r: Result<Account, String>) {
         match r {
             Err(e) => self.fail(&e, "sign-in"),
