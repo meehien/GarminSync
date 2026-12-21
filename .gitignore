@@ -4,6 +4,4 @@
 /backup*/
 *.fit
 GarminDevice.xml
-/ui/node_modules
-/ui/dist
 /GarminSyncData/

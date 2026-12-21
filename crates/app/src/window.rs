@@ -1,4 +1,4 @@
-//! The window as the Tauri app makes it: frameless on Windows, where the
+//! The window: frameless on Windows, where the
 //! title bar is part of the window and Windows 11 draws the rounded corners,
 //! the shadow and (with the dark theme) the dark border of Explorer; on macOS
 //! the window's own buttons over a toolbar with no title of its own. It opens
@@ -49,8 +49,7 @@ pub fn select_backend(api: &Arc<dyn Api>, place: bool) -> Result<(), slint::Plat
         .select()
 }
 
-/// Where the window opens: on the monitor under the cursor (Windows), as
-/// the Tauri app does. None where the monitor is not known before the window
+/// Where the window opens: on the monitor under the cursor (Windows). None where the monitor is not known before the window
 /// exists: the system places it.
 #[cfg(windows)]
 fn first_place(p: Place) -> Option<(i32, i32, u32, u32, bool)> {

@@ -1,5 +1,6 @@
-//! The checks of the window: the views of build/ui-shots.js, each with the
-//! same steps and the same checks, against the same mock data. The app runs
+//! The checks of the window: a view per screen and step that matters, each
+//! with the steps to get there and what it must show, against the mock data
+//! of build/ui-mock-data.json (src/mock.rs). The app runs
 //! one view (GARMINSYNC_SHOT), saves the window as <GARMINSYNC_SHOTS>/<view>.png
 //! and reports "<view> ok" or "<view> ERRORS: ...". The steps press the
 //! window's buttons through the callbacks the buttons call (Act.button and

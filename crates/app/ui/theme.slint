@@ -1,17 +1,15 @@
-// The look of the Svelte page (ui/src/app.css, App.svelte and, on macOS,
-// mac.css) in Slint: VS Code "Dark Modern" colours and Windows 11 metrics
-// (32 px title bar, 46x32 caption buttons, 8 px grid, 4-6 px corners), or
-// Apple's dark system colours and metrics on macOS. The colours of the CSS
-// custom properties come from css.slint (made by build.rs from the CSS);
-// the other values are those of the CSS rules.
+// The look of GarminSync: VS Code "Dark Modern" colours and Windows 11
+// metrics (32 px title bar, 46x32 caption buttons, 8 px grid, 4-6 px
+// corners), or Apple's dark system colours and metrics on macOS. The main
+// colours are in palette.slint, the icons in icons.slint.
 
-import { Css } from "css.slint";
+import { Palette } from "palette.slint";
 import { IconPaths } from "icons.slint";
 
-export { Css }
+export { Palette }
 
 export global Theme {
-    out property <bool> mac: Css.mac;
+    out property <bool> mac: Palette.mac;
     // fonts: Segoe UI Variable and Cascadia Mono on Windows, the system font and Menlo on macOS
     out property <string> font: mac ? "" : "Segoe UI Variable Text";
     out property <string> mono: mac ? "Menlo" : "Cascadia Mono";
@@ -28,18 +26,18 @@ export global Theme {
     out property <length> btn-font: mac ? 13px : 12px;
     // lists, tiles, boxes
     out property <length> radius: mac ? 10px : 6px;
-    out property <color> tile-border: mac ? rgba(255, 255, 255, 0.06) : Css.line-2;
+    out property <color> tile-border: mac ? rgba(255, 255, 255, 0.06) : Palette.line-2;
     // chips: plain, ok, warn, info
     out property <color> ok-border: #2f6b45;
     out property <color> warn-border: #6b5b00;
     out property <color> info-border: #1b4f7a;
 }
 
-// 16 px stroke icons in the style of VS Code's Codicons (Icon.svelte).
+// 16 px stroke icons in the style of VS Code's Codicons (icons.slint).
 export component Icon inherits Path {
     in property <string> name;
     in property <length> size: 16px;
-    in property <brush> color: Css.text;
+    in property <brush> color: Palette.text;
     width: size;
     height: size;
     viewbox-width: 16;

@@ -16,7 +16,7 @@ pub fn wire(c: &Rc<Ctl>, ui: &AppWindow) {
     act.on_open(move |block, row| {
         let (block, row) = (block.to_string(), row.to_string());
         match block.as_str() {
-            // a track's line ticks it, as the label around it does on the page
+            // a click on a track's line ticks it
             "tracks" => {
                 {
                     let mut s = k.st.borrow_mut();

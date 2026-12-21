@@ -1,7 +1,6 @@
 //! Stand-in for the backend, for the checks of the window
-//! (build/slint-shots.sh): the answers of build/ui-mock-data.json, the same
-//! file the Svelte page is checked with (build/ui-mock.js), and the same
-//! behaviour where the mock has some.
+//! (build/slint-shots.sh): the answers of build/ui-mock-data.json, shaped
+//! like a real fenix 9 with updates, maps, music, apps and activities.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

@@ -1,7 +1,6 @@
-//! The window's properties from the app's state: what the markup of
-//! App.svelte shows, block by block (ui/blocks.slint), with the same texts,
-//! the same conditions and the same buttons. The ids of the blocks and
-//! buttons are what src/actions.rs answers.
+//! The window's properties from the app's state: what each tab shows, block
+//! by block (ui/blocks.slint), with its texts, conditions and buttons. The
+//! ids of the blocks and buttons are what src/actions.rs answers.
 
 use std::rc::Rc;
 
@@ -24,8 +23,8 @@ fn s(t: impl AsRef<str>) -> SharedString {
     t.as_ref().into()
 }
 
-/// A section heading: upper case on Windows (text-transform in app.css),
-/// as written on macOS (mac.css).
+/// A section heading: upper case on Windows (VS Code's section titles), as
+/// written on macOS.
 fn h2(t: &str) -> String {
     if MAC { t.to_string() } else { t.to_uppercase() }
 }

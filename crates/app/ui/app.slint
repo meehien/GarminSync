@@ -1,14 +1,14 @@
-// The GarminSync window, as App.svelte draws the page: the title bar, the
+// The GarminSync window: the title bar, the
 // watches, the tabs, the content of the tab (blocks.slint), the output panel,
 // the status bar and the question dialog. src/view.rs fills the properties
 // from the app's state; src/ctl.rs answers the callbacks.
 
 import { ScrollView } from "std-widgets.slint";
-import { Css, Theme, Icon } from "theme.slint";
+import { Palette, Theme, Icon } from "theme.slint";
 import { Btn, IconBtn, Field, Tip } from "widgets.slint";
 import { Block, BlockView, Act, Kind, Row, Tile, Chip, Button, Fact, TrackItem, Dashed } from "blocks.slint";
 
-export { Css, Act, Tip, Block, Kind, Row, Tile, Chip, Button, Fact, TrackItem }
+export { Palette, Act, Tip, Block, Kind, Row, Tile, Chip, Button, Fact, TrackItem }
 
 export struct WatchCard {
     id: string,
@@ -78,9 +78,9 @@ component DialogView inherits Rectangle {
         width: min(400px, parent.width - 32px);
         height: box.preferred-height;
         border-radius: Theme.mac ? 12px : 8px;
-        background: Theme.mac ? #2c2c2e : Css.panel;
+        background: Theme.mac ? #2c2c2e : Palette.panel;
         border-width: 1px;
-        border-color: Theme.mac ? rgba(255, 255, 255, 0.1) : Css.line-2;
+        border-color: Theme.mac ? rgba(255, 255, 255, 0.1) : Palette.line-2;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
         drop-shadow-color: rgba(0, 0, 0, 0.5);
@@ -93,7 +93,7 @@ component DialogView inherits Rectangle {
                 text: d.title;
                 font-size: 14px;
                 font-weight: 600;
-                color: Css.text;
+                color: Palette.text;
             }
             Rectangle {
                 height: 8px;
@@ -101,7 +101,7 @@ component DialogView inherits Rectangle {
             Text {
                 text: d.text;
                 font-size: 13px;
-                color: Css.text;
+                color: Palette.text;
                 wrap: word-wrap;
             }
             Rectangle {
@@ -147,9 +147,9 @@ component Card inherits Rectangle {
         height: lay.preferred-height + 2px;
         border-radius: Theme.mac ? 10px : 6px;
         border-width: w.sel ? 2px : 1px;
-        border-color: w.sel ? (Theme.mac ? rgba(10, 132, 255, 0.75) : Css.accent) : (Theme.mac ? rgba(255, 255, 255, 0.07) : Css.line-2);
-        background: w.sel && Theme.mac ? rgba(10, 132, 255, 0.18) : ta.has-hover && !w.off ? (Theme.mac ? rgba(255, 255, 255, 0.08) : Css.hover)
-            : Theme.mac ? rgba(255, 255, 255, 0.05) : Css.panel;
+        border-color: w.sel ? (Theme.mac ? rgba(10, 132, 255, 0.75) : Palette.accent) : (Theme.mac ? rgba(255, 255, 255, 0.07) : Palette.line-2);
+        background: w.sel && Theme.mac ? rgba(10, 132, 255, 0.18) : ta.has-hover && !w.off ? (Theme.mac ? rgba(255, 255, 255, 0.08) : Palette.hover)
+            : Theme.mac ? rgba(255, 255, 255, 0.05) : Palette.panel;
         opacity: w.off ? 0.55 : 1;
         accessible-role: button;
         accessible-label: w.name;
@@ -165,7 +165,7 @@ component Card inherits Rectangle {
                 Icon {
                     name: "watch";
                     size: 22px;
-                    color: w.sel ? Css.accent-2 : Css.muted;
+                    color: w.sel ? Palette.accent-2 : Palette.muted;
                 }
             }
             VerticalLayout {
@@ -173,7 +173,7 @@ component Card inherits Rectangle {
                 spacing: 0;
                 Text {
                     text: w.name;
-                    color: Css.strong;
+                    color: Palette.strong;
                     font-weight: 600;
                     overflow: elide;
                     min-height: 13px * 1.45;
@@ -187,12 +187,12 @@ component Card inherits Rectangle {
                             width: 7px;
                             height: 7px;
                             border-radius: 3.5px;
-                            background: Css.ok;
+                            background: Palette.ok;
                         }
                     }
                     Text {
                         text: (w.dot ? " " : "") + w.meta;
-                        color: Css.muted;
+                        color: Palette.muted;
                         font-size: 12px;
                         overflow: elide;
                         min-height: 12px * 1.45;
@@ -201,7 +201,7 @@ component Card inherits Rectangle {
                 }
                 if w.sub != "": Text {
                     text: w.sub;
-                    color: Css.muted;
+                    color: Palette.muted;
                     font-size: 12px;
                     overflow: elide;
                     min-height: 12px * 1.45;
@@ -212,12 +212,12 @@ component Card inherits Rectangle {
                     Rectangle {
                         height: 3px;
                         border-radius: Theme.mac ? 3px : 2px;
-                        background: Theme.mac ? rgba(255, 255, 255, 0.12) : Css.line-2;
+                        background: Theme.mac ? rgba(255, 255, 255, 0.12) : Palette.line-2;
                         Rectangle {
                             x: 0;
                             width: parent.width * w.bar;
                             border-radius: parent.border-radius;
-                            background: Css.accent-2;
+                            background: Palette.accent-2;
                         }
                     }
                 }
@@ -234,7 +234,7 @@ component Card inherits Rectangle {
             width: 20px;
             height: 20px;
             border-radius: 4px;
-            background: fa.has-hover && w.forget-enabled ? Css.hover : transparent;
+            background: fa.has-hover && w.forget-enabled ? Palette.hover : transparent;
             opacity: ta.has-hover || fa.has-hover ? (w.forget-enabled ? 1 : 0.5) : 0;
             accessible-role: button;
             accessible-label: w.forget-label;
@@ -242,7 +242,7 @@ component Card inherits Rectangle {
             Icon {
                 name: "x";
                 size: 12px;
-                color: fa.has-hover ? Css.text : Css.muted;
+                color: fa.has-hover ? Palette.text : Palette.muted;
             }
             fa := TouchArea {
                 mouse-cursor: w.forget-enabled ? pointer : default;
@@ -272,7 +272,7 @@ component Cap inherits Rectangle {
     accessible-action-default => { clicked(); }
     Icon {
         name: icon;
-        color: ta.has-hover && close ? white : Css.text;
+        color: ta.has-hover && close ? white : Palette.text;
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
@@ -287,7 +287,7 @@ component SBtn inherits Rectangle {
     in property <string> label;
     callback clicked();
     width: lay.preferred-width;
-    background: ta.has-hover || on ? Css.hover : transparent;
+    background: ta.has-hover || on ? Palette.hover : transparent;
     border-radius: Theme.mac ? 6px : 0;
     accessible-role: button;
     accessible-label: label != "" ? label : text;
@@ -301,12 +301,12 @@ component SBtn inherits Rectangle {
             name: icon;
             size: 13px;
             y: (parent.height - self.height) / 2;
-            color: ta.has-hover || on ? Css.text : Css.muted;
+            color: ta.has-hover || on ? Palette.text : Palette.muted;
         }
         if text != "": Text {
             text: root.text;
             font-size: 12px;
-            color: ta.has-hover || on ? Css.text : Css.muted;
+            color: ta.has-hover || on ? Palette.text : Palette.muted;
             vertical-alignment: center;
         }
     }
@@ -318,13 +318,13 @@ component SBtn inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "GarminSync";
-    icon: @image-url("../../../ui/public/logo.svg");
+    icon: @image-url("logo.svg");
     no-frame: !Theme.mac;
     preferred-width: 520px;
     preferred-height: 820px;
     min-width: 440px;
     min-height: 600px;
-    background: Css.bg;
+    background: Palette.bg;
     default-font-family: Theme.font;
     default-font-size: 13px;
 
@@ -375,7 +375,7 @@ export component AppWindow inherits Window {
         // Title bar: drag area with the caption buttons of Windows 11 (46 x 32), or macOS's own buttons on the left.
         Rectangle {
             height: Theme.mac ? 38px : 32px;
-            background: Css.title;
+            background: Palette.title;
             TouchArea {
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
@@ -388,7 +388,7 @@ export component AppWindow inherits Window {
                 padding-left: 10px;
                 spacing: 8px;
                 Image {
-                    source: @image-url("../../../ui/public/logo.svg");
+                    source: @image-url("logo.svg");
                     width: 16px;
                     height: 16px;
                     y: (parent.height - 16px) / 2;
@@ -396,7 +396,7 @@ export component AppWindow inherits Window {
                 Text {
                     text: "GarminSync";
                     font-size: 12px;
-                    color: Css.strong;
+                    color: Palette.strong;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
@@ -429,13 +429,13 @@ export component AppWindow inherits Window {
             if !Theme.mac: Rectangle {
                 y: parent.height - 1px;
                 height: 1px;
-                background: Css.line;
+                background: Palette.line;
             }
         }
 
         // Watches
         Rectangle {
-            background: Css.side;
+            background: Palette.side;
             VerticalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
@@ -452,7 +452,7 @@ export component AppWindow inherits Window {
                 }
                 if no-watches: Text {
                     text: root.empty-text;
-                    color: Css.muted;
+                    color: Palette.muted;
                     wrap: word-wrap;
                 }
                 if garmin-mode: Dashed {
@@ -463,14 +463,14 @@ export component AppWindow inherits Window {
                         padding-top: 6px;
                         padding-bottom: 6px;
                         StyledText {
-                            text: @markdown("<font color=\"\{Css.accent-2}\">**A watch is connecting in Garmin USB mode.**</font> It switches to MTP by itself in a moment.");
+                            text: @markdown("<font color=\"\{Palette.accent-2}\">**A watch is connecting in Garmin USB mode.**</font> It switches to MTP by itself in a moment.");
                             default-font-size: 12px;
-                            default-color: Css.text;
+                            default-color: Palette.text;
                         }
                         Text {
                             text: "If it stays here, its USB Mode is set to Garmin: accept the MTP prompt on the watch, or set System › USB Mode to MTP.";
                             font-size: 12px;
-                            color: Css.muted;
+                            color: Palette.muted;
                             wrap: word-wrap;
                         }
                     }
@@ -479,13 +479,13 @@ export component AppWindow inherits Window {
             Rectangle {
                 y: parent.height - 1px;
                 height: 1px;
-                background: Theme.mac ? rgba(0, 0, 0, 0.6) : Css.line;
+                background: Theme.mac ? rgba(0, 0, 0, 0.6) : Palette.line;
             }
         }
 
         // Tabs: a row of tabs, or the segmented control of macOS
         if show-tabs: Rectangle {
-            background: Css.bg;
+            background: Palette.bg;
             height: Theme.mac ? 44px : 36px;
             HorizontalLayout {
                 padding-left: Theme.mac ? 12px : 6px;
@@ -513,14 +513,14 @@ export component AppWindow inherits Window {
                             Icon {
                                 name: t.icon;
                                 size: 14px;
-                                color: on ? Css.strong : tta.has-hover ? Css.text : Css.muted;
+                                color: on ? Palette.strong : tta.has-hover ? Palette.text : Palette.muted;
                             }
                         }
                         Text {
                             text: t.label;
                             font-size: 12px;
                             font-weight: Theme.mac ? 500 : 400;
-                            color: Theme.mac ? (on ? white : Css.text) : on ? Css.strong : tta.has-hover ? Css.text : Css.muted;
+                            color: Theme.mac ? (on ? white : Palette.text) : on ? Palette.strong : tta.has-hover ? Palette.text : Palette.muted;
                             vertical-alignment: center;
                         }
                         if t.badge != "": VerticalLayout {
@@ -529,7 +529,7 @@ export component AppWindow inherits Window {
                                 height: 14px;
                                 width: max(14px, bt.preferred-width + 10px);
                                 border-radius: Theme.mac ? 7px : 8px;
-                                background: Css.accent;
+                                background: Palette.accent;
                                 bt := Text {
                                     text: t.badge;
                                     font-size: 10px;
@@ -542,7 +542,7 @@ export component AppWindow inherits Window {
                     if !Theme.mac && on: Rectangle {
                         y: parent.height - 2px;
                         height: 2px;
-                        background: Css.accent;
+                        background: Palette.accent;
                     }
                     tta := TouchArea {
                         mouse-cursor: pointer;
@@ -553,7 +553,7 @@ export component AppWindow inherits Window {
             Rectangle {
                 y: parent.height - 1px;
                 height: 1px;
-                background: Css.line;
+                background: Palette.line;
             }
         }
 
@@ -582,11 +582,11 @@ export component AppWindow inherits Window {
         // Output panel
         if output-open: Rectangle {
             height: 150px;
-            background: Theme.mac ? #1a1a1a : Css.side;
+            background: Theme.mac ? #1a1a1a : Palette.side;
             Rectangle {
                 y: 0;
                 height: 1px;
-                background: Css.line;
+                background: Palette.line;
             }
             VerticalLayout {
                 padding-top: 2px;
@@ -598,7 +598,7 @@ export component AppWindow inherits Window {
                         text: "OUTPUT";
                         font-size: 11px;
                         letter-spacing: 0.06 * 11px;
-                        color: Css.strong;
+                        color: Palette.strong;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
                     }
@@ -615,11 +615,11 @@ export component AppWindow inherits Window {
                     padding-bottom: 2px;
                     Rectangle {
                         height: 2px;
-                        background: Css.line-2;
+                        background: Palette.line-2;
                         Rectangle {
                             x: 0;
                             width: parent.width * (root.pct < 0 ? 1 : root.pct);
-                            background: Css.accent-2;
+                            background: Palette.accent-2;
                             opacity: root.pct < 0 ? 0.4 : 1;
                             animate width { duration: 200ms; }
                         }
@@ -641,7 +641,7 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                             font-family: Theme.mono;
                             font-size: 11px;
-                            color: l.err ? Css.bad : Css.muted;
+                            color: l.err ? Palette.bad : Palette.muted;
                             selection-background-color: #264f78;
                         }
                     }
@@ -652,17 +652,17 @@ export component AppWindow inherits Window {
         // Status bar
         Rectangle {
             height: 22px;
-            background: Css.side;
+            background: Palette.side;
             Rectangle {
                 y: 0;
                 height: 1px;
-                background: Theme.mac ? rgba(0, 0, 0, 0.6) : Css.line;
+                background: Theme.mac ? rgba(0, 0, 0, 0.6) : Palette.line;
             }
             HorizontalLayout {
                 spacing: 4px;
                 Rectangle {
                     width: al.preferred-width;
-                    background: Theme.mac ? transparent : root.status-name != "" ? Css.accent : Css.line-2;
+                    background: Theme.mac ? transparent : root.status-name != "" ? Palette.accent : Palette.line-2;
                     al := HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;
@@ -671,13 +671,13 @@ export component AppWindow inherits Window {
                             name: "watch";
                             size: 13px;
                             y: (parent.height - self.height) / 2;
-                            color: Theme.mac ? Css.text : white;
+                            color: Theme.mac ? Palette.text : white;
                         }
                         Text {
                             text: root.status-name != "" ? root.status-name : "No watch";
                             font-size: 12px;
                             font-weight: Theme.mac ? 500 : 400;
-                            color: Theme.mac ? Css.text : root.status-name != "" ? white : Css.text;
+                            color: Theme.mac ? Palette.text : root.status-name != "" ? white : Palette.text;
                             vertical-alignment: center;
                         }
                     }
@@ -690,7 +690,7 @@ export component AppWindow inherits Window {
                 if !busy: Text {
                     text: root.status-text;
                     font-size: 12px;
-                    color: Css.muted;
+                    color: Palette.muted;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -769,7 +769,7 @@ export component AppWindow inherits Window {
             width: parent.width - 16px;
             text: Tip.text;
             font-size: 12px;
-            color: Css.text;
+            color: Palette.text;
             wrap: word-wrap;
         }
     }

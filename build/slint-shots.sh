@@ -1,16 +1,16 @@
 #!/bin/sh
-# Screenshots and checks of the Slint app's window (crates/app-slint), the views of build/ui-shots.js against the same
-# mock data (build/ui-mock-data.json): each view is a run of GarminSync-Slint under Xvfb with the software renderer,
-# which saves OUT/<view>.png and prints "<view> ok" or "<view> ERRORS: ...". Run it in the build image
-# (build/Containerfile) from the top of the repository:
+# Screenshots and checks of the app's window: each view of crates/app/src/shots.rs against the mock data of
+# build/ui-mock-data.json is a run of GarminSync under Xvfb with the software renderer, which saves OUT/<view>.png and
+# prints "<view> ok" or "<view> ERRORS: ...". Run it in the build image (build/Containerfile) from the top of the
+# repository:
 #   sh build/slint-shots.sh OUT [VIEW...]
 # Exits 1 if a view's check failed. SCALE=2 takes the pictures at twice the pixels.
 set -e
 OUT=${1:?the folder for the pictures}
 shift
 mkdir -p "$OUT"
-cargo build -q -p garminsync-slint
-BIN=${CARGO_TARGET_DIR:-target}/debug/GarminSync-Slint
+cargo build -q -p garminsync-app
+BIN=${CARGO_TARGET_DIR:-target}/debug/GarminSync
 VIEWS=${*:-$("$BIN" --views)}
 failed=0
 for v in $VIEWS; do

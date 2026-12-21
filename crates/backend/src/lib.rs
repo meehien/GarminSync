@@ -1,8 +1,7 @@
-//! What the GarminSync desktop apps do: the watch list, the update check and
+//! What the GarminSync app does: the watch list, the update check and
 //! install, apps, music, maps, activities, backup, the Garmin account and the
-//! settings. The Tauri app (crates/app) and the Slint app (crates/app-slint)
-//! both call these functions and only draw the window. The functions block:
-//! the apps run them on worker threads. Long jobs report through
+//! settings. The app (crates/app) calls these functions and only draws the
+//! window. The functions block: the app runs them on worker threads. Long jobs report through
 //! [`Events::progress`], the device list comes through [`Events::devices`]
 //! whenever the system reports a change, and [`Events::apps`] says that a
 //! watched app folder changed.

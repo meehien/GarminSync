@@ -4,12 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Garmin's sign-in page in a window of its own, for the Slint app: a program
-# of its own so that GarminSync-Slint itself needs no web view (on Windows
-# only this one needs WebView2Loader.dll).
+# Garmin's sign-in page in a window of its own, for the app: a program of its
+# own so that GarminSync itself needs no web view (on Windows only this one
+# needs WebView2Loader.dll).
 [[bin]]
 name = "GarminSync-SignIn"
 path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3"
 
 # Linux builds only a stub that says the window needs Windows or macOS.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

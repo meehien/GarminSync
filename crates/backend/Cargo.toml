@@ -4,8 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# What the desktop apps do with a watch and Garmin's services, shared by the
-# Tauri app (crates/app) and the Slint app (crates/app-slint): each of them
+# What the app (crates/app) does with a watch and Garmin's services: the app
 # only draws the window and calls these functions.
 [dependencies]
 garminsync-core = { path = "../core" }

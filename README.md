@@ -27,27 +27,26 @@ Signing in and the map downloads need values which Garmin gives the Express clie
 
 ## Portable on Windows, the usual places on the Mac
 
-On Windows GarminSync keeps its settings, the download cache and the WebView2 profile of its window in a `GarminSyncData` folder next to the program and writes nothing to `%APPDATA%` or `%LOCALAPPDATA%`, so copying the folder moves the app with its settings. If `GarminSyncData` can not be written (for example on a read-only drive) the app says so instead of writing somewhere else.
+On Windows GarminSync keeps its settings, the download cache and the WebView2 profile of its sign-in window in a `GarminSyncData` folder next to the program and writes nothing to `%APPDATA%` or `%LOCALAPPDATA%`, so copying the folder moves the app with its settings. If `GarminSyncData` can not be written (for example on a read-only drive) the app says so instead of writing somewhere else.
 
 The folder has:
 
 | File | What it is |
 |---|---|
 | `GarminSync.exe` | the app |
-| `GarminSync-Slint.exe` | the app with its window drawn by Slint (see below) |
-| `GarminSync-SignIn.exe` | Garmin's sign-in page for GarminSync-Slint |
+| `GarminSync-SignIn.exe` | Garmin's sign-in page, opened by the app (see below) |
 | `GarminSync-cli.exe` | the same functions from the command line |
-| `WebView2Loader.dll` | loads the WebView2 runtime that comes with Windows 10 and 11, for `GarminSync.exe` and `GarminSync-SignIn.exe` |
+| `WebView2Loader.dll` | loads the WebView2 runtime that comes with Windows 10 and 11, for `GarminSync-SignIn.exe` |
 
-On the Mac the app goes into /Applications, so it keeps its files where macOS apps do: the settings in `~/Library/Application Support/GarminSync`, the downloads in `~/Library/Caches/GarminSync` and the Garmin sign-in in the login Keychain (service GarminSync). WebKit keeps the window's data in its own place for the app. The sign-in window is a private session which keeps nothing. The command line is `GarminSync.app/Contents/MacOS/GarminSync-cli`. The window has the look of a Mac app there (`ui/src/mac.css`): the window's own buttons in a toolbar, a segmented control for the tabs and Apple's system colours.
+On the Mac the app goes into /Applications, so it keeps its files where macOS apps do: the settings in `~/Library/Application Support/GarminSync`, the downloads in `~/Library/Caches/GarminSync` and the Garmin sign-in in the login Keychain (service GarminSync). The sign-in window is a private session which keeps nothing. The command line is `GarminSync.app/Contents/MacOS/GarminSync-cli`. The window has the look of a Mac app there: the window's own buttons in a toolbar, a segmented control for the tabs and Apple's system colours.
 
-## The Slint version
+## The window
 
-GarminSync-Slint is the same app with its window drawn by Slint (slint.dev) instead of a web page. Its window therefore needs neither WebView2 nor WKWebView, and there is no page to build with Node. It does everything the Tauri app does and looks the same as both apps call the same backend (`crates/backend`). The build also takes the icons and colours of the Slint window from the Svelte page (`ui/src/Icon.svelte`, `app.css` and `mac.css`) in order to keep the two apps from drifting apart. Its texts, questions and steps are those of `App.svelte` so that someone who knows one of the apps finds the same things in the other.
+The window is drawn by Slint (slint.dev) and needs no web view, which is why GarminSync.exe runs without WebView2. The window and the code which fills it are in `crates/app`, and what the app does with the watch and with Garmin's services is in `crates/backend`. Up to #59 the window was a Svelte page in Tauri. The Slint window has the same functions, texts and look, as #57 built it as a copy of that page before the page went.
 
-Garmin's sign-in page is the one web page left. It opens in `GarminSync-SignIn`, a small program next to the app which uses the same `GarminSyncData`, keeps the token itself and only tells the app the name of the account. On Windows this is the only program of the two which needs `WebView2Loader.dll`.
+Garmin's sign-in page is the one web page left. It opens in `GarminSync-SignIn`, a small program next to the app which uses the same `GarminSyncData`, keeps the token itself and only tells the app the name of the account. On Windows this is the only program which needs `WebView2Loader.dll`.
 
-`build/slint-shots.sh OUT` checks the window: it draws every view of `build/ui-shots.js` from the same mock data (`build/ui-mock-data.json`) under Xvfb, runs the same checks and saves a picture of each view.
+`build/slint-shots.sh OUT` checks the window. It draws each view of `crates/app/src/shots.rs` from the mock data of `build/ui-mock-data.json` under Xvfb, runs the checks of the view and saves a picture of it.
 
 ## Command line
 
@@ -67,16 +66,15 @@ GarminSync-cli write-test                  write, replace and delete a file in G
 
 ## Building
 
-The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`). `build/Containerfile` has everything needed (Rust, MinGW, Node, Chromium and Xvfb):
+The Windows binaries are cross-compiled on Linux with MinGW (`x86_64-pc-windows-gnu`). `build/Containerfile` has everything needed (Rust, MinGW and Xvfb with fonts for the checks of the window):
 
 ```
 podman build -t garminsync-build -f build/Containerfile build
 podman run --rm -v "$PWD":/src garminsync-build sh -c '
-  cd ui && npm install && npm run build && cd .. &&
   cargo test && cargo build --release --target x86_64-pc-windows-gnu --workspace'
 ```
 
-The binaries end up in `$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release` (`/target` in the container). `node build/ui-shots.js OUT` takes screenshots of the UI against a mocked backend (`build/ui-mock.js`) and fails on any error in the page (`MAC=1` for the Mac look). `sh build/slint-shots.sh OUT` does the same for the Slint app. `python3 build/make-icon.py` draws the icon.
+The binaries end up in `$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release` (`/target` in the container). MinGW's windres puts the icon, the version information and the manifest (`crates/app/app.manifest`) into the two exes. `sh build/slint-shots.sh OUT` takes screenshots of the window against the mocked backend and fails if a view's check fails. `python3 build/make-icon.py` draws the icon.
 
 The Mac app is built on the Mac itself, in Podman, so that the Mac gets nothing but the app. `build/build-macos.sh` takes the sources as a tar stream and the folder for the app:
 
@@ -84,7 +82,7 @@ The Mac app is built on the Mac itself, in Podman, so that the Mac gets nothing 
 git archive HEAD | sh build/build-macos.sh ~/Desktop
 ```
 
-It needs Podman and the Command Line Tools (`xcode-select --install`). Rust cross-compiles to `aarch64-apple-darwin` with clang and ld64.lld against the SDK of the Command Line Tools, which is copied into a Podman volume as Apple allows its SDK only on Apple hardware (`build/Containerfile.macos`). The app is ad hoc signed with the Mac's own `codesign` and comes with `GarminSync-<version>-arm64.dmg` next to it. `GARMINSYNC_MTP_TRACE=1` makes the Mac build print every USB transfer to the watch. With `SLINT=1` the script also builds `GarminSync Slint.app`.
+It needs Podman and the Command Line Tools (`xcode-select --install`). Rust cross-compiles to `aarch64-apple-darwin` with clang and ld64.lld against the SDK of the Command Line Tools, which is copied into a Podman volume as Apple allows its SDK only on Apple hardware (`build/Containerfile.macos`). The app is ad hoc signed with the Mac's own `codesign` and comes with `GarminSync-<version>-arm64.dmg` next to it. `GARMINSYNC_MTP_TRACE=1` makes the Mac build print every USB transfer to the watch.
 
 Layout:
 
@@ -92,12 +90,10 @@ Layout:
 |---|---|
 | `crates/core` | device access (WPD on Windows, MTP over USB elsewhere), `GarminDevice.xml`, Garmin's update services, downloads, install, backup |
 | `crates/cli` | `GarminSync-cli` |
-| `crates/backend` | what the apps do with the watch and with Garmin's services, shared by both apps |
-| `crates/app` | the Tauri app (Windows and macOS) |
-| `ui` | the Tauri app's interface (Svelte) |
-| `crates/app-slint` | the Slint app: the window in `ui/*.slint`, the logic of `App.svelte` in `src/ctl.rs` and `src/view.rs` |
+| `crates/backend` | what the app does with the watch and with Garmin's services |
+| `crates/app` | the app (Windows and macOS): the window in `ui/*.slint`, its state and steps in `src/ctl.rs`, what each tab shows in `src/view.rs`, the icon in `icons` |
 | `crates/sign-in` | `GarminSync-SignIn` |
-| `build` | build containers (Windows and Mac), icon and UI checks |
+| `build` | build containers (Windows and Mac), the icon and the checks of the window |
 
 ## Notes
 

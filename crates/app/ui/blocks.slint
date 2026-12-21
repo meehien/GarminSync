@@ -1,10 +1,10 @@
 // The content of a tab as a list of blocks: section headings with their
 // buttons, lists of rows, tiles, notes and boxes. src/view.rs makes the
-// blocks from the app's state, as the markup of App.svelte does, and the
+// blocks from the app's state, and the
 // buttons call back through Act with the block's id, the row's key and the
 // button's id.
 
-import { Css, Theme, Icon } from "theme.slint";
+import { Palette, Theme, Icon } from "theme.slint";
 import { Btn, IconBtn, ChipView, Check, Field, Tip } from "widgets.slint";
 
 export struct Chip {
@@ -23,7 +23,7 @@ export struct Button {
     tip: string,
 }
 
-// What ends a row: a chip or a button, in the order of the page.
+// What ends a row: a chip or a button, in the order given.
 export struct End {
     is-chip: bool,
     chip: Chip,
@@ -165,7 +165,7 @@ component Buttons inherits HorizontalLayout {
 
 component Small inherits Text {
     font-size: 12px;
-    color: Css.muted;
+    color: Palette.muted;
     wrap: word-wrap;
 }
 
@@ -188,7 +188,7 @@ component Sect inherits Rectangle {
                 font-size: Theme.mac ? 13px : 11px;
                 font-weight: 600;
                 letter-spacing: Theme.mac ? 0 : 0.06 * 11px;
-                color: Theme.mac ? Css.strong : Css.muted;
+                color: Theme.mac ? Palette.strong : Palette.muted;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
                 min-width: 0;
@@ -196,7 +196,7 @@ component Sect inherits Rectangle {
             note := Text {
                 text: b.text;
                 font-size: 12px;
-                color: Css.muted;
+                color: Palette.muted;
                 vertical-alignment: center;
                 horizontal-alignment: right;
                 overflow: elide;
@@ -226,7 +226,7 @@ component Sect inherits Rectangle {
 // A dashed box (.emptybox, .folder, .infocard): a 1 px border of 3 px
 // dashes with 3 px gaps, as Chromium draws border-style dashed.
 export component Dashed inherits Rectangle {
-    in property <color> line: Css.line-2;
+    in property <color> line: Palette.line-2;
     property <length> step: 6px;
     for i in floor(self.width / step): Rectangle {
         x: i * step;
@@ -263,7 +263,7 @@ component RowView inherits VerticalLayout {
     in property <Row> r;
     in property <bool> last;
     Rectangle {
-        background: Css.panel;
+        background: Palette.panel;
         HorizontalLayout {
             padding-left: 10px;
             padding-right: 10px;
@@ -282,7 +282,7 @@ component RowView inherits VerticalLayout {
                 Icon {
                     name: r.icon;
                     size: r.icon-size;
-                    color: r.accent ? Css.accent-2 : Css.muted;
+                    color: r.accent ? Palette.accent-2 : Palette.muted;
                 }
             }
             Rectangle {
@@ -294,7 +294,7 @@ component RowView inherits VerticalLayout {
                     spacing: 0;
                     title := Text {
                         text: r.title;
-                        color: Css.strong;
+                        color: Palette.strong;
                         font-size: 13px;
                         overflow: elide;
                         font-family: Theme.font;
@@ -303,7 +303,7 @@ component RowView inherits VerticalLayout {
                     }
                     if r.sub != "": Text {
                         text: r.sub;
-                        color: Css.muted;
+                        color: Palette.muted;
                         font-size: r.sub-mono ? Theme.mono-size : 12px;
                         font-family: r.sub-mono ? Theme.mono : Theme.font;
                         overflow: elide;
@@ -312,13 +312,13 @@ component RowView inherits VerticalLayout {
                     }
                     if r.sub2 != "": Text {
                         text: r.sub2;
-                        color: Css.muted;
+                        color: Palette.muted;
                         font-size: 12px;
                         wrap: word-wrap;
                     }
                     if r.sub3 != "": Text {
                         text: r.sub3;
-                        color: Css.muted;
+                        color: Palette.muted;
                         font-size: 12px;
                         wrap: word-wrap;
                     }
@@ -347,7 +347,7 @@ component RowView inherits VerticalLayout {
                     y: title.y + (title.height + 13px) / 2;
                     width: min(title.preferred-width, title.width);
                     height: 1px;
-                    background: Css.strong;
+                    background: Palette.strong;
                 }
                 // .linkish: the title and its lines open the details
                 link := TouchArea {
@@ -404,11 +404,11 @@ component RowView inherits VerticalLayout {
         }
     }
     if r.detail == 1: Rectangle {
-        background: Css.panel;
+        background: Palette.panel;
         Rectangle {
             y: 0;
             height: 1px;
-            background: Css.line;
+            background: Palette.line;
         }
         VerticalLayout {
             padding-left: 42px;
@@ -424,7 +424,7 @@ component RowView inherits VerticalLayout {
                     height: self.width * r.image.height / max(1, r.image.width);
                     border-radius: 4px;
                     border-width: 1px;
-                    border-color: Css.line-2;
+                    border-color: Palette.line-2;
                     clip: true;
                     Image {
                         source: r.image;
@@ -448,13 +448,13 @@ component RowView inherits VerticalLayout {
                         Text {
                             text: f.k;
                             font-size: 12px;
-                            color: Css.muted;
+                            color: Palette.muted;
                             horizontal-stretch: 0;
                         }
                         Text {
                             text: f.v;
                             font-size: 12px;
-                            color: Css.text;
+                            color: Palette.text;
                             wrap: word-wrap;
                             horizontal-stretch: 1;
                         }
@@ -465,7 +465,7 @@ component RowView inherits VerticalLayout {
                 height: self.width * r.image.height / max(1, r.image.width);
                 border-radius: 4px;
                 border-width: 1px;
-                border-color: Css.line-2;
+                border-color: Palette.line-2;
                 clip: true;
                 Image {
                     source: r.image;
@@ -483,11 +483,11 @@ component RowView inherits VerticalLayout {
         }
     }
     if r.detail == 2: Rectangle {
-        background: Css.panel;
+        background: Palette.panel;
         Rectangle {
             y: 0;
             height: 1px;
-            background: Css.line;
+            background: Palette.line;
         }
         VerticalLayout {
             padding-left: 40px;
@@ -502,14 +502,14 @@ component RowView inherits VerticalLayout {
                     text: t.num;
                     width: 20px;
                     font-size: 12px;
-                    color: Css.muted;
+                    color: Palette.muted;
                     horizontal-alignment: right;
                     vertical-alignment: center;
                 }
                 Text {
                     text: t.text;
                     font-size: 12px;
-                    color: t.gone ? Css.muted : Css.text;
+                    color: t.gone ? Palette.muted : Palette.text;
                     overflow: elide;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
@@ -548,7 +548,7 @@ component RowView inherits VerticalLayout {
     }
     if !last: Rectangle {
         height: 1px;
-        background: Css.line;
+        background: Palette.line;
     }
 }
 
@@ -557,7 +557,7 @@ component ListView inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.tile-border;
-    background: Css.panel;
+    background: Palette.panel;
     clip: true;
     VerticalLayout {
         padding: 1px;
@@ -574,7 +574,7 @@ component TileView inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: Theme.tile-border;
-    background: ta.has-hover ? Css.hover : Css.panel;
+    background: ta.has-hover ? Palette.hover : Palette.panel;
     accessible-role: button;
     accessible-label: t.title;
     accessible-action-default => { Act.tile(t.id); }
@@ -589,14 +589,14 @@ component TileView inherits Rectangle {
             padding-bottom: 2px;
             Icon {
                 name: t.icon;
-                color: Css.strong;
+                color: Palette.strong;
                 y: (parent.height - self.height) / 2;
             }
             Text {
                 text: t.title;
                 font-size: 13px;
                 font-weight: 600;
-                color: Css.strong;
+                color: Palette.strong;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
@@ -605,7 +605,7 @@ component TileView inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: max(16px, bt.preferred-width + 12px);
                 border-radius: 8px;
-                background: Css.accent;
+                background: Palette.accent;
                 bt := Text {
                     text: t.badge;
                     font-size: 11px;
@@ -619,7 +619,7 @@ component TileView inherits Rectangle {
             vertical-alignment: center;
             font-size: 17px;
             font-weight: Theme.mac ? 500 : 400;
-            color: t.tone == 1 ? Css.muted : t.tone == 2 ? Css.ok : Css.strong;
+            color: t.tone == 1 ? Palette.muted : t.tone == 2 ? Palette.ok : Palette.strong;
             overflow: elide;
         }
         Text {
@@ -627,7 +627,7 @@ component TileView inherits Rectangle {
             min-height: 12px * 1.45;
             vertical-alignment: center;
             font-size: 12px;
-            color: Css.muted;
+            color: Palette.muted;
             overflow: elide;
         }
     }
@@ -668,7 +668,7 @@ export component BlockView inherits VerticalLayout {
         b: b;
     }
     if b.kind == Kind.empty: Dashed {
-        line: b.tone == 1 ? #2f6b45 : b.tone == 2 ? #6b5b00 : Css.line-2;
+        line: b.tone == 1 ? #2f6b45 : b.tone == 2 ? #6b5b00 : Palette.line-2;
         HorizontalLayout {
             padding-left: 12px;
             padding-right: 12px;
@@ -678,7 +678,7 @@ export component BlockView inherits VerticalLayout {
                 text: b.text;
                 font-size: 12px;
                 wrap: word-wrap;
-                color: b.tone == 1 ? Css.ok : b.tone == 2 ? Css.warn : Css.muted;
+                color: b.tone == 1 ? Palette.ok : b.tone == 2 ? Palette.warn : Palette.muted;
             }
         }
     }
@@ -690,7 +690,7 @@ export component BlockView inherits VerticalLayout {
         text: b.text;
         font-size: 12px;
         font-weight: 600;
-        color: Css.text;
+        color: Palette.text;
     }
     if b.kind == Kind.folder: Dashed {
         HorizontalLayout {
@@ -701,7 +701,7 @@ export component BlockView inherits VerticalLayout {
             spacing: 8px;
             Icon {
                 name: "folder";
-                color: Css.muted;
+                color: Palette.muted;
                 y: (parent.height - self.height) / 2;
             }
             // the end of a long path stays in sight (direction: rtl in the CSS)
@@ -714,18 +714,18 @@ export component BlockView inherits VerticalLayout {
                     width: self.preferred-width;
                     text: b.text;
                     font-size: 12px;
-                    color: Css.muted;
+                    color: Palette.muted;
                     vertical-alignment: center;
                 }
                 Rectangle {
                     visible: path.preferred-width > pathbox.width;
                     x: 0;
                     width: dots.preferred-width;
-                    background: Css.bg;
+                    background: Palette.bg;
                     dots := Text {
                         text: "…";
                         font-size: 12px;
-                        color: Css.muted;
+                        color: Palette.muted;
                         vertical-alignment: center;
                     }
                 }
@@ -756,7 +756,7 @@ export component BlockView inherits VerticalLayout {
             Text {
                 text: b.text;
                 font-size: 12px;
-                color: Css.warn;
+                color: Palette.warn;
                 wrap: word-wrap;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
@@ -778,7 +778,7 @@ export component BlockView inherits VerticalLayout {
             ft := Text {
                 text: b.text;
                 font-size: 12px;
-                color: fta.has-hover ? Css.text : Css.muted;
+                color: fta.has-hover ? Palette.text : Palette.muted;
                 vertical-alignment: center;
             }
             fta := TouchArea {
@@ -803,7 +803,7 @@ export component BlockView inherits VerticalLayout {
                     width: st.preferred-width + 20px;
                     border-radius: Theme.mac ? 5px : 4px;
                     border-width: Theme.mac ? 0 : 1px;
-                    border-color: o == b.selected ? Css.accent : Css.line-2;
+                    border-color: o == b.selected ? Palette.accent : Palette.line-2;
                     background: o == b.selected ? (Theme.mac ? #636366 : #04395e) : transparent;
                     accessible-role: button;
                     accessible-label: o;
@@ -811,7 +811,7 @@ export component BlockView inherits VerticalLayout {
                     st := Text {
                         text: o;
                         font-size: 12px;
-                        color: o == b.selected ? (Theme.mac ? white : Css.strong) : Css.muted;
+                        color: o == b.selected ? (Theme.mac ? white : Palette.strong) : Palette.muted;
                     }
                     TouchArea {
                         mouse-cursor: pointer;
@@ -823,14 +823,14 @@ export component BlockView inherits VerticalLayout {
         Text {
             text: b.text;
             font-size: 12px;
-            color: Css.muted;
+            color: Palette.muted;
             vertical-alignment: center;
         }
     }
     if b.kind == Kind.error: Rectangle {
         border-radius: Theme.radius;
         border-width: 1px;
-        border-color: Css.bad;
+        border-color: Palette.bad;
         VerticalLayout {
             padding-left: 12px;
             padding-right: 12px;
@@ -839,14 +839,14 @@ export component BlockView inherits VerticalLayout {
             Text {
                 text: "Something went wrong";
                 font-weight: 700;
-                color: Css.bad;
+                color: Palette.bad;
             }
             // selectable, to copy the error
             TextInput {
                 text: b.text;
                 read-only: true;
                 wrap: word-wrap;
-                color: Css.text;
+                color: Palette.text;
                 font-family: Theme.mono;
                 font-size: Theme.mono-size;
                 selection-background-color: #264f78;
@@ -865,7 +865,7 @@ export component BlockView inherits VerticalLayout {
         Text {
             text: b.text;
             font-size: 12px;
-            color: Css.muted;
+            color: Palette.muted;
             vertical-alignment: center;
             TouchArea {
                 mouse-cursor: pointer;
@@ -886,12 +886,12 @@ export component BlockView inherits VerticalLayout {
             Icon {
                 name: "watch";
                 size: 40px;
-                color: Css.muted;
+                color: Palette.muted;
             }
         }
         Text {
             text: b.text;
-            color: Css.muted;
+            color: Palette.muted;
             horizontal-alignment: center;
         }
     }

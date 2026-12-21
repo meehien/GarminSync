@@ -1,4 +1,4 @@
-//! Sizes, dates and durations as App.svelte writes them, and the coverage
+//! Sizes, dates and durations as the window writes them, and the coverage
 //! pictures of maps as Slint images.
 
 use chrono::{Datelike, Local, TimeZone};

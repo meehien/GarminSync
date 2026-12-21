@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! GarminSync-SignIn: Garmin's sign-in page in a window, for the Slint app,
-//! which has no web view of its own. It uses the same GarminSyncData as the
+//! GarminSync-SignIn: Garmin's sign-in page in a window, for the app, which
+//! has no web view of its own. It uses the same GarminSyncData as the
 //! app (both programs sit in the same folder), opens the page with a new
 //! browser profile each time (Express also clears its cookies first), and
 //! trades the service ticket the page's navigations give for the Connect

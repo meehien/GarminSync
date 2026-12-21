@@ -1,0 +1,24 @@
+// 16 px stroke icons in the style of VS Code's Codicons, as path commands.
+export global IconPaths {
+    public pure function get(name: string) -> string {
+        if name == "watch" { return "M5 1 H11 A1 1 0 0 1 12 2 V3 A1 1 0 0 1 11 4 H5 A1 1 0 0 1 4 3 V2 A1 1 0 0 1 5 1 Z M5 12 H11 A1 1 0 0 1 12 13 V14 A1 1 0 0 1 11 15 H5 A1 1 0 0 1 4 14 V13 A1 1 0 0 1 5 12 Z M3.5 8 A4.5 4.5 0 1 1 12.5 8 A4.5 4.5 0 1 1 3.5 8 Z M8 5.8V8l1.6 1"; }
+        if name == "overview" { return "M3 2 H6 A1 1 0 0 1 7 3 V6 A1 1 0 0 1 6 7 H3 A1 1 0 0 1 2 6 V3 A1 1 0 0 1 3 2 Z M10 2 H13 A1 1 0 0 1 14 3 V6 A1 1 0 0 1 13 7 H10 A1 1 0 0 1 9 6 V3 A1 1 0 0 1 10 2 Z M3 9 H6 A1 1 0 0 1 7 10 V13 A1 1 0 0 1 6 14 H3 A1 1 0 0 1 2 13 V10 A1 1 0 0 1 3 9 Z M10 9 H13 A1 1 0 0 1 14 10 V13 A1 1 0 0 1 13 14 H10 A1 1 0 0 1 9 13 V10 A1 1 0 0 1 10 9 Z"; }
+        if name == "update" { return "M13 8a5 5 0 1 1-1.5-3.6 M12 1.5v3h-3"; }
+        if name == "apps" { return "M3 2 H6 A1 1 0 0 1 7 3 V6 A1 1 0 0 1 6 7 H3 A1 1 0 0 1 2 6 V3 A1 1 0 0 1 3 2 Z M10 2 H13 A1 1 0 0 1 14 3 V6 A1 1 0 0 1 13 7 H10 A1 1 0 0 1 9 6 V3 A1 1 0 0 1 10 2 Z M3 9 H6 A1 1 0 0 1 7 10 V13 A1 1 0 0 1 6 14 H3 A1 1 0 0 1 2 13 V10 A1 1 0 0 1 3 9 Z M11.5 9v5M9 11.5h5"; }
+        if name == "music" { return "M6 12V3l7-1.5V10.5 M2.7 12 A1.8 1.8 0 1 1 6.3 12 A1.8 1.8 0 1 1 2.7 12 Z M9.7 10.5 A1.8 1.8 0 1 1 13.3 10.5 A1.8 1.8 0 1 1 9.7 10.5 Z"; }
+        if name == "map" { return "M1.5 3.5l4-1.5 5 2 4-1.5v10l-4 1.5-5-2-4 1.5z M5.5 2v10 M10.5 4v10"; }
+        if name == "activity" { return "M1 8.5h3l2-5 3 9 2-4h4"; }
+        if name == "backup" { return "M2.5 2.5 H13.5 A0.5 0.5 0 0 1 14 3 V5 A0.5 0.5 0 0 1 13.5 5.5 H2.5 A0.5 0.5 0 0 1 2 5 V3 A0.5 0.5 0 0 1 2.5 2.5 Z M3 5.5v8h10v-8 M6 8.5h4"; }
+        if name == "gear" { return "M8.00 2.60 L9.40 0.94 L10.76 1.35 L11.00 3.51 L11.82 4.18 L13.99 4.00 L14.65 5.24 L13.30 6.95 L13.40 8.00 L15.06 9.40 L14.65 10.76 L12.49 11.00 L11.82 11.82 L12.00 13.99 L10.76 14.65 L9.05 13.30 L8.00 13.40 L6.60 15.06 L5.24 14.65 L5.00 12.49 L4.18 11.82 L2.01 12.00 L1.35 10.76 L2.70 9.05 L2.60 8.00 L0.94 6.60 L1.35 5.24 L3.51 5.00 L4.18 4.18 L4.00 2.01 L5.24 1.35 L6.95 2.70Z M5.7 8 A2.3 2.3 0 1 1 10.3 8 A2.3 2.3 0 1 1 5.7 8 Z"; }
+        if name == "folder" { return "M1.5 3.5h4.5l1.5 1.5h7v8h-13z"; }
+        if name == "min" { return "M3 8h10"; }
+        if name == "max" { return "M3.5 3.5 H12.5 V12.5 H3.5 Z"; }
+        if name == "restore" { return "M3.5 5.5 H10.5 V12.5 H3.5 Z M5.5 5.5v-2h7v7h-2"; }
+        if name == "close" { return "M3.5 3.5l9 9M12.5 3.5l-9 9"; }
+        if name == "x" { return "M4.5 4.5l7 7M11.5 4.5l-7 7"; }
+        if name == "trash" { return "M2.5 4h11M6 4V2.5h4V4M3.8 4l.7 9.5h7l.7-9.5M6.5 6.5v5M9.5 6.5v5"; }
+        if name == "output" { return "M2 3.5h12M2 7h8M2 10.5h10M2 14h6"; }
+        if name == "sync" { return "M2.5 6.5a5.5 5.5 0 0 1 10-2.5M13.5 9.5a5.5 5.5 0 0 1-10 2.5 M12.8 1.5v2.8H10M3.2 14.5v-2.8H6"; }
+        return "";
+    }
+}

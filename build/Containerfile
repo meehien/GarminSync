@@ -1,12 +1,12 @@
-# Build environment for GarminSync: the Windows exe is cross-compiled with
-# MinGW (x86_64-pc-windows-gnu); the UI is built with Node and checked in
-# Chromium (build/ui-shots.js). The Slint app is also built for Linux here, so
-# that its views can be drawn under Xvfb (build/slint-shots.sh): fontconfig
-# and the X11, xkbcommon and Mesa libraries winit and the renderer load. Cascadia Mono is the monospaced
-# font of the page on Windows 11.
+# Build environment for GarminSync: the Windows exes are cross-compiled with
+# MinGW (x86_64-pc-windows-gnu, windres for their icon and manifest). The app
+# is also built for Linux here, so that its views can be drawn and checked
+# under Xvfb (build/slint-shots.sh): fontconfig and the X11, xkbcommon and Mesa
+# libraries winit and the renderer load, Noto as the stand-in for Segoe UI and
+# Cascadia Mono, the monospaced font of the window on Windows 11.
 FROM docker.io/library/rust:1-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nodejs npm chromium fonts-noto-core fonts-cascadia-code \
+      gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 fonts-noto-core fonts-cascadia-code \
       pkg-config libfontconfig-dev libudev-dev libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 \
       libgl1 libegl1 libgl1-mesa-dri xvfb xauth \
     && rm -rf /var/lib/apt/lists/* \

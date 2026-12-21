@@ -1,11 +1,11 @@
 # Build environment for the macOS app (Apple Silicon), run in Podman on the Mac itself: Rust cross-compiles to
 # aarch64-apple-darwin with clang and LLVM's Mach-O linker (ld64.lld, which also gives arm64 binaries the ad-hoc
 # signature macOS requires) against the macOS SDK of the Mac's own Command Line Tools, copied into the volume mounted
-# at /sdk (build/build-macos.sh); the SDK is not in the image. Node builds the UI, png2icns makes the
+# at /sdk (build/build-macos.sh); the SDK is not in the image. png2icns makes the
 # app's icon.
 # Build: podman build --label owner=claude-remote -t garminsync-mac-build -f build/Containerfile.macos build
 FROM docker.io/library/rust:1-slim-trixie
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang lld llvm nodejs npm icnsutils \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clang lld llvm icnsutils \
     && rm -rf /var/lib/apt/lists/* \
     && rustup target add aarch64-apple-darwin \
     && printf '#!/bin/sh\nexec clang --target=arm64-apple-macos11 -isysroot /sdk -fuse-ld=lld "$@"\n' > /usr/local/bin/mac-cc \

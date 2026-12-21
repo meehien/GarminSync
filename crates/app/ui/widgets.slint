@@ -1,10 +1,10 @@
-// The controls of the page (app.css, App.svelte, mac.css): buttons, icon
+// The controls of the window: buttons, icon
 // buttons, chips, check boxes, the text field and the tool tip.
 
-import { Css, Theme, Icon } from "theme.slint";
+import { Palette, Theme, Icon } from "theme.slint";
 
-// The tool tip of the control under the pointer (the title attribute of the
-// page): shown by the window (app.slint) after a short pause.
+// The tool tip of the control under the pointer: shown by the window
+// (app.slint) after a short pause.
 export global Tip {
     in-out property <string> text;
     in-out property <length> x;
@@ -39,10 +39,10 @@ export component Btn inherits Rectangle {
     horizontal-stretch: 0;
     border-radius: Theme.btn-radius;
     border-width: Theme.mac ? 0 : 1px;
-    border-color: danger ? Theme.danger : primary ? Css.accent : Css.line-2;
+    border-color: danger ? Theme.danger : primary ? Palette.accent : Palette.line-2;
     opacity: enabled ? 1 : 0.5;
     background: danger ? (ta.has-hover && enabled ? Theme.danger-hover : Theme.danger)
-        : primary ? (ta.has-hover && enabled ? Theme.primary-hover : Css.accent)
+        : primary ? (ta.has-hover && enabled ? Theme.primary-hover : Palette.accent)
         : ta.pressed && enabled ? Theme.btn-press : ta.has-hover && enabled ? Theme.btn-hover : Theme.btn;
     accessible-role: button;
     accessible-label: text;
@@ -67,18 +67,18 @@ export component Btn inherits Rectangle {
             name: icon;
             size: 14px;
             y: (parent.height - 14px) / 2;
-            color: primary || danger ? white : Css.text;
+            color: primary || danger ? white : Palette.text;
         }
         Text {
             text: root.text;
             font-size: Theme.btn-font;
-            color: primary || danger || Theme.mac ? white : Css.text;
+            color: primary || danger || Theme.mac ? white : Palette.text;
             vertical-alignment: center;
         }
     }
     if fs.has-focus: Rectangle {
         border-width: 1px;
-        border-color: Css.accent;
+        border-color: Palette.accent;
         border-radius: root.border-radius;
     }
     ta := TouchArea {
@@ -111,7 +111,7 @@ export component IconBtn inherits Rectangle {
     width: 22px;
     height: 22px;
     border-radius: Theme.mac ? 6px : 4px;
-    background: ta.has-hover && enabled ? Css.hover : transparent;
+    background: ta.has-hover && enabled ? Palette.hover : transparent;
     opacity: enabled ? 1 : 0.5;
     accessible-role: button;
     accessible-label: label;
@@ -121,12 +121,12 @@ export component IconBtn inherits Rectangle {
         size: root.size;
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        color: ta.has-hover && enabled ? Css.text : Css.muted;
+        color: ta.has-hover && enabled ? Palette.text : Palette.muted;
     }
     if glyph != "": Text {
         text: glyph;
         font-size: 12px;
-        color: ta.has-hover && enabled ? Css.text : Css.muted;
+        color: ta.has-hover && enabled ? Palette.text : Palette.muted;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
@@ -148,14 +148,14 @@ export component ChipView inherits Rectangle {
     in property <string> text;
     in property <int> tone;
     in property <string> tip;
-    property <color> fg: tone == 1 ? (Theme.mac ? #5de07f : Css.ok) : tone == 2 ? (Theme.mac ? #ffb340 : Css.warn)
-        : tone == 3 ? (Theme.mac ? #6cb4ff : Css.accent-2) : Theme.mac ? Css.text : Css.muted;
+    property <color> fg: tone == 1 ? (Theme.mac ? #5de07f : Palette.ok) : tone == 2 ? (Theme.mac ? #ffb340 : Palette.warn)
+        : tone == 3 ? (Theme.mac ? #6cb4ff : Palette.accent-2) : Theme.mac ? Palette.text : Palette.muted;
     height: 18px;
     min-width: t.preferred-width + (Theme.mac ? 16px : 14px) + 2px;
     horizontal-stretch: 0;
     border-radius: 9px;
     border-width: Theme.mac ? 0 : 1px;
-    border-color: tone == 1 ? Theme.ok-border : tone == 2 ? Theme.warn-border : tone == 3 ? Theme.info-border : Css.line-2;
+    border-color: tone == 1 ? Theme.ok-border : tone == 2 ? Theme.warn-border : tone == 3 ? Theme.info-border : Palette.line-2;
     background: !Theme.mac ? transparent : tone == 1 ? rgba(48, 209, 88, 0.18) : tone == 2 ? rgba(255, 159, 10, 0.18)
         : tone == 3 ? rgba(10, 132, 255, 0.2) : rgba(255, 255, 255, 0.1);
     t := Text {
@@ -186,7 +186,7 @@ export component Check inherits Rectangle {
     border-radius: 3px;
     border-width: checked ? 0 : 1px;
     border-color: #858585;
-    background: checked ? Css.accent : #1f1f1f;
+    background: checked ? Palette.accent : #1f1f1f;
     accessible-role: checkbox;
     accessible-checkable: true;
     accessible-checked: checked;
@@ -224,8 +224,8 @@ export component Field inherits Rectangle {
     height: 24px;
     border-radius: Theme.mac ? 6px : 4px;
     border-width: 1px;
-    border-color: ti.has-focus ? Css.accent : Css.line-2;
-    background: Css.bg;
+    border-color: ti.has-focus ? Palette.accent : Palette.line-2;
+    background: Palette.bg;
     forward-focus: ti;
     public function focus-in() {
         ti.focus();
@@ -244,7 +244,7 @@ export component Field inherits Rectangle {
             height: parent.height;
             vertical-alignment: center;
             text <=> root.text;
-            color: Css.text;
+            color: Palette.text;
             font-size: mono ? Theme.mono-size : 13px;
             font-family: mono ? Theme.mono : Theme.font;
             single-line: true;

@@ -1,5 +1,5 @@
-//! The app's state and what it does, as the script of App.svelte: the same
-//! state, the same steps and the same texts. The functions are async on
+//! The app's state and what it does: each step, its questions and its notes
+//! in the output panel. The functions are async on
 //! Slint's event loop; calls to the backend run on worker threads (`call`).
 //! After each change `render` (src/view.rs) puts the state into the window.
 
