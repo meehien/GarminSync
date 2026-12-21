@@ -655,6 +655,7 @@ component TilesView inherits Rectangle {
 
 export component BlockView inherits VerticalLayout {
     in property <Block> b;
+    vertical-stretch: b.kind == Kind.welcome ? 1 : 0;
     // the width of the content, for the headings that wrap their buttons
     in property <length> avail;
     if b.kind == Kind.sect: Sect {
@@ -879,6 +880,7 @@ export component BlockView inherits VerticalLayout {
         list: b.buttons;
     }
     if b.kind == Kind.welcome: VerticalLayout {
+        vertical-stretch: 1;
         alignment: center;
         spacing: 8px;
         HorizontalLayout {

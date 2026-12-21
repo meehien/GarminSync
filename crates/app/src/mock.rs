@@ -21,6 +21,8 @@ pub struct Flags {
     pub fail: bool,
     /// Install never ends (the progress view sends its own events).
     pub hang: bool,
+    /// No watch connected; the known ones stay in the list.
+    pub no_watch: bool,
     /// The keys of the last install.
     pub installed: Option<Vec<String>>,
 }
@@ -78,7 +80,8 @@ impl Api for Mock {
     fn devices(&self) -> R<Devices> {
         let mut d: Devices = self.get("devices")?;
         let f = self.forgotten.lock().unwrap();
-        d.watches.retain(|w| !f.contains(&w.serial));
+        let none = self.flags.lock().unwrap().no_watch;
+        d.watches.retain(|w| !f.contains(&w.serial) && !none);
         d.known.retain(|k| !f.contains(&k.serial));
         d.garmin_mode = self.flags.lock().unwrap().garmin_mode;
         Ok(d)

@@ -20,7 +20,7 @@ use garminsync_backend::Progress;
 pub const VIEWS: &[&str] = &[
     "overview", "updates", "install-one", "register", "updates-more", "apps-hidden", "apps", "music", "playlists", "playlist-new",
     "maps", "dialog", "map-info", "activities", "fit-save", "delete-activities", "restore-all", "backup", "settings", "garmin-mode",
-    "forget", "progress", "error", "missing-file",
+    "forget", "progress", "error", "missing-file", "no-watch",
 ];
 
 /// What the mock does for a view, set before the window starts.
@@ -29,6 +29,7 @@ pub fn prepare(m: &Mock, view: &str) {
     f.garmin_mode = (view == "garmin-mode") as usize;
     f.fail = view == "error";
     f.hang = view == "progress";
+    f.no_watch = view == "no-watch";
 }
 
 fn blocks(c: &Ctl) -> Vec<Block> {
@@ -287,6 +288,10 @@ async fn steps(c: &Rc<Ctl>, m: &Arc<Mock>, view: &str) -> Result<(), String> {
             want(installed.is_none(), &format!("installed without being asked: {installed:?}"))?;
             let (_, r) = row(c, "Etyp DA69900.sid")?;
             want(r.ends.iter().any(|e| !e.is_chip && e.button.text == "Put back"), "no Put back for the missing file")
+        }
+        "no-watch" => {
+            // the window without a watch: the watches seen before, the empty page and the status bar
+            want(blocks(c).iter().any(|b| b.kind == Kind::Welcome), "no empty page")
         }
         v => Err(format!("unknown view {v}")),
     }

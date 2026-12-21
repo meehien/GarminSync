@@ -561,9 +561,12 @@ export component AppWindow inherits Window {
         sv := ScrollView {
             vertical-stretch: 1;
             content-width: self.visible-width;
-            content-height: content.preferred-height;
+            content-height: content.height;
+            // at least as tall as the view, so that the empty page of no
+            // watch sits in its middle (.welcome, height 100%)
             content := VerticalLayout {
                 width: sv.visible-width;
+                height: max(self.preferred-height, sv.visible-height);
                 padding: 12px;
                 HorizontalLayout {
                     alignment: center;
@@ -573,6 +576,10 @@ export component AppWindow inherits Window {
                         for b in blocks: BlockView {
                             b: b;
                             avail: min(760px, sv.visible-width - 24px);
+                        }
+                        // the space under a short tab stays empty; only the empty page of no watch takes it
+                        if blocks.length == 0 || blocks[0].kind != Kind.welcome: Rectangle {
+                            vertical-stretch: 1;
                         }
                     }
                 }
