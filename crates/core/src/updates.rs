@@ -601,10 +601,15 @@ impl Check {
         Ok(Check { xml, map_type: info.map_update_type, software, maps, map_reinstalls, legacy, map_error, present: None })
     }
 
-    /// The maps on the watch, as the service sees them.
+    /// The maps on the watch, as the service sees them, each with the files
+    /// of the release the watch has. An entry of the update list which is an
+    /// update (installed, not a reinstall) carries the files of the newer
+    /// release, so it is left out: its files are not on the watch until the
+    /// update is installed, and they are not missing (#63: on a fenix 9 Pro
+    /// the TopoActive maps of 26.20 counted as missing next to 26.11).
     pub fn installed_maps(&self) -> Vec<&UniversalMap> {
         let mut out: Vec<&UniversalMap> = self.map_reinstalls.iter().filter(|m| m.installation_state != 0).collect();
-        for m in self.maps.iter().filter(|m| m.installation_state != 0) {
+        for m in self.maps.iter().filter(|m| m.installation_state != 0 && !(matches!(m.installation_state, 1 | 2) && !m.is_reinstall)) {
             if !out.iter().any(|o| o.key() == m.key()) {
                 out.push(m);
             }
@@ -961,5 +966,29 @@ mod tests {
         assert!(s.missing && s.needed_by.len() == 3, "{s:?}");
         assert_eq!(o.iter().find(|o| o.key == "map:006-U").unwrap().shares_with, ["006-R", "006-W"]);
         assert!(o.iter().find(|o| o.key == "map:006-N").unwrap().shares_with.is_empty());
+    }
+
+    /// A map with an update and no reinstall entry: the files of the newer
+    /// release are not on the watch, and they are not missing either.
+    #[test]
+    fn files_of_a_pending_update_are_not_missing() {
+        let mut t = map("006-T", 1, false);
+        for f in &mut t.install_options[0].files {
+            f.file_name = f.file_name.replace("m.img", "t2.img").replace("s.sid", "t2.sid");
+        }
+        let check = Check {
+            xml: DeviceXml::parse(XML).unwrap(),
+            map_type: "UniversalDetect".into(),
+            software: vec![],
+            maps: vec![t],
+            map_reinstalls: vec![map("006-R", 1, true)],
+            legacy: vec![],
+            map_error: None,
+            present: Some(["garmin/m.img".to_string(), "garmin/sid/s.sid".to_string()].into_iter().collect()),
+        };
+        let o = check.offers();
+        assert!(o.iter().all(|o| !o.missing), "{:?}", o.iter().filter(|o| o.missing).map(|o| &o.key).collect::<Vec<_>>());
+        assert!(check.needed_files().iter().all(|(p, ..)| !p.contains("t2")));
+        assert_eq!(o.iter().find(|o| o.key == "map:006-T").map(|o| o.action), Some(Action::Update));
     }
 }
