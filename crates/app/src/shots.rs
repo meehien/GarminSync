@@ -20,7 +20,7 @@ use garminsync_backend::Progress;
 pub const VIEWS: &[&str] = &[
     "overview", "updates", "install-one", "register", "updates-more", "apps-hidden", "apps", "music", "playlists", "playlist-new",
     "maps", "dialog", "map-info", "activities", "fit-save", "delete-activities", "restore-all", "backup", "settings", "garmin-mode",
-    "forget", "progress", "error",
+    "forget", "progress", "error", "missing-file",
 ];
 
 /// What the mock does for a view, set before the window starts.
@@ -278,6 +278,15 @@ async fn steps(c: &Rc<Ctl>, m: &Arc<Mock>, view: &str) -> Result<(), String> {
             want(blocks(c).iter().any(|b| b.kind == Kind::Error), "no error box")?;
             // The error is also a line of its own in the output, in red, to copy from.
             want(c.ui.upgrade().unwrap().get_out_lines().iter().any(|l| l.err), "no red line in the output")
+        }
+        "missing-file" => {
+            // A file the maps need and the watch does not have is listed with Put back; nothing goes to the watch
+            // unless asked (#61).
+            tab(c, "updates").await;
+            let installed = m.flags.lock().unwrap().installed.clone();
+            want(installed.is_none(), &format!("installed without being asked: {installed:?}"))?;
+            let (_, r) = row(c, "Etyp DA69900.sid")?;
+            want(r.ends.iter().any(|e| !e.is_chip && e.button.text == "Put back"), "no Put back for the missing file")
         }
         v => Err(format!("unknown view {v}")),
     }

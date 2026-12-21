@@ -77,9 +77,6 @@ pub struct UpdateList {
     /// Whether the watch is registered in Garmin Connect, which only the
     /// Connect IQ updates need (None: not asked, as there are none).
     pub registered: Option<bool>,
-    /// Offers to install without asking: files the installed maps need
-    /// that are missing and were not put back before.
-    pub auto_repair: Vec<String>,
     /// How many Connect IQ store apps were checked.
     pub apps_checked: usize,
 }
@@ -107,11 +104,6 @@ pub struct Settings {
     /// What GarminSync installed, by app UUID, so that a changed build in a
     /// folder can be offered as an update.
     pub installed_builds: HashMap<String, InstalledBuild>,
-    /// Files the maps need that GarminSync put back by itself, as
-    /// "<unit id>|<offer key>". A file is put back automatically only once, so
-    /// that GarminSync and the watch do not undo each other; the entry goes
-    /// when the file is on the watch again.
-    pub auto_repaired: Vec<String>,
     /// Activities put back on a watch from the activity folder, as
     /// "<unit id>|<file name>".
     pub restored: Vec<String>,
@@ -564,17 +556,6 @@ impl Backend {
         let (dev, _, c) = check_for(id, &lang, false)?;
         let maps = c.map_service();
         let mut offers = c.offers();
-        let auto_repair = {
-            let mut s = self.settings.lock().unwrap();
-            let unit = format!("{}|", c.xml.unit_id);
-            let missing: Vec<String> = offers.iter().filter(|o| o.missing).map(|o| o.key.clone()).collect();
-            let before = s.auto_repaired.len();
-            s.auto_repaired.retain(|k| !k.starts_with(&unit) || missing.iter().any(|m| *k == format!("{unit}{m}")));
-            if s.auto_repaired.len() != before {
-                let _ = self.save(&s);
-            }
-            missing.into_iter().filter(|m| !s.auto_repaired.contains(&format!("{unit}{m}"))).collect()
-        };
         let (apps_note, apps_checked, registered) = match app_offers(&dev, &c.xml, &lang) {
             Ok((a, n, r)) => {
                 offers.extend(a);
@@ -582,7 +563,7 @@ impl Backend {
             }
             Err(e) => (e, 0, None),
         };
-        Ok(UpdateList { offers, maps, apps_note, maps_note: c.map_error.clone().unwrap_or_default(), auto_repair, apps_checked, registered })
+        Ok(UpdateList { offers, maps, apps_note, maps_note: c.map_error.clone().unwrap_or_default(), apps_checked, registered })
     }
 
     /// The signed-in account. A name saved as a GUID (Connect's displayName,
@@ -689,18 +670,6 @@ impl Backend {
             P::Installed { part } => self.emit("install", "installed", part, 1, 1, ""),
         };
         install(&dev, &svc, &check, keys, &salt, &mut progress).map_err(err)?;
-        // Missing files that were put back now are not put back by themselves again.
-        let repaired: Vec<String> =
-            check.offers().into_iter().filter(|o| o.missing && keys.contains(&o.key)).map(|o| format!("{}|{}", check.xml.unit_id, o.key)).collect();
-        if !repaired.is_empty() {
-            let mut s = self.settings.lock().unwrap();
-            for r in repaired {
-                if !s.auto_repaired.contains(&r) {
-                    s.auto_repaired.push(r);
-                }
-            }
-            let _ = self.save(&s);
-        }
         // Store apps: the versions to ask for come from the store's update check.
         let apps: Vec<&String> = keys.iter().filter(|k| k.starts_with("app:")).collect();
         if !apps.is_empty() {

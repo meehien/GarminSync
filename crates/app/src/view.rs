@@ -931,7 +931,7 @@ fn maps(st: &State) -> Vec<Block> {
         out.push(note(&if legacy {
             format!("{} free on the watch. This watch gets its maps from Garmin's older map service, which lists the updates of the maps on the watch; each update replaces the map's old files. Adding and removing maps is not part of that service. Click a map's name for what it covers.", fmt_size(Some(free)))
         } else {
-            format!("{} free on the watch. Remove takes a map off the watch and Install brings it back at any time; maps marked built in stay. Files a map shares with other maps are kept, and if the watch deletes them when it is disconnected, GarminSync puts them back at the next connection. Click a map's name for what it covers.", fmt_size(Some(free)))
+            format!("{} free on the watch. Remove takes a map off the watch and Install brings it back at any time; maps marked built in stay. Files a map shares with other maps are kept, and if the watch deletes them when it is disconnected, Updates lists them to put back. Click a map's name for what it covers.", fmt_size(Some(free)))
         }));
     }
     match &st.upd {

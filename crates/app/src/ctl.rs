@@ -630,7 +630,7 @@ impl Ctl {
             String::new()
         } else {
             format!(
-                " It shares files with {}: those stay, and if the watch deletes them anyway when it is disconnected, GarminSync puts them back the next time it is connected.",
+                " It shares files with {}: those stay, and if the watch deletes them anyway when it is disconnected, Updates lists them to put back.",
                 o.shares_with.join(", ")
             )
         };
@@ -1097,16 +1097,9 @@ impl Ctl {
                 self.note(&format!("{n} updates, {} items checked", u.offers.len()));
                 // Files the installed maps need that the watch deleted (it
                 // does so for the files of a removed map, shared ones
-                // included) go back by themselves, once each; the install
-                // checks again afterwards.
-                let repair: Vec<Offer> = u.offers.iter().filter(|o| u.auto_repair.contains(&o.key)).cloned().collect();
+                // included) are listed with Put back; nothing is written to
+                // the watch unless asked.
                 self.st.borrow_mut().upd = Some(u);
-                if !repair.is_empty() && self.st.borrow().busy.is_none() {
-                    self.note(&format!("putting back what the maps need: {}", repair.iter().map(|o| o.name.as_str()).collect::<Vec<_>>().join(", ")));
-                    self.st.borrow_mut().checking = false;
-                    Box::pin(self.install_offers(repair)).await;
-                    return;
-                }
             }
             Err(e) => {
                 // A failed check says nothing about the watch: an earlier
