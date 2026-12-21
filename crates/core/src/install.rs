@@ -115,12 +115,32 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
     }
     // Files the installed maps need that the watch no longer has.
     let needed = check.needed_files();
+    let mut put_back_for: Vec<&str> = Vec::new();
     for key in keys.iter().filter_map(|k| k.strip_prefix("file:")) {
-        let Some((_, c, r, _)) = needed.iter().find(|(p, ..)| p == key) else { bail!("{key}: no installed map needs it") };
+        let Some((_, c, r, maps)) = needed.iter().find(|(p, ..)| p == key) else { bail!("{key}: no installed map needs it") };
         let part = c.file_name.as_str();
         let local = cache::fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
         put(dev, &c.file_name, &local, part, progress)?;
         progress(Progress::Installed { part });
+        for m in maps {
+            if !put_back_for.contains(&m.as_str()) {
+                put_back_for.push(m);
+            }
+        }
+    }
+    // As the install of a map does it, the maps whose files were put back
+    // are activated and their unlock files written (#64: without this the
+    // watch had no unlocks for the TopoActive maps a put back wrote).
+    if !put_back_for.is_empty() {
+        let ids: Vec<serde_json::Value> = check
+            .installed_maps()
+            .into_iter()
+            .filter(|m| put_back_for.contains(&m.display_name.as_str()))
+            .filter_map(|m| m.option().map(|o| o.identifier.clone()))
+            .collect();
+        if !ids.is_empty() {
+            write_unlocks(dev, &svc.activate(&check.xml, &ids)?)?;
+        }
     }
     for key in keys.iter().filter(|k| k.starts_with("map:")) {
         let Some(m) = check.map(key) else { bail!("{key}: not offered any more, check again") };
@@ -264,12 +284,18 @@ fn install_map(dev: &Device, svc: &Service, check: &Check, m: &UniversalMap, sal
     if !early {
         delete_old(dev)?;
     }
+    write_unlocks(dev, &act)?;
+    progress(Progress::Installed { part });
+    Ok(())
+}
+
+/// Writes the unlock files (.gma) of a map activation to the watch.
+fn write_unlocks(dev: &Device, act: &updates::Activation) -> Result<()> {
     for u in &act.unlocks {
         let gma = updates::base64(&u.gma)?;
         let (dir, name) = split(&u.file_name);
         dev.replace_file(dir, name, gma.len() as u64, &mut &gma[..], &mut |_| {})?;
     }
-    progress(Progress::Installed { part });
     Ok(())
 }
 
