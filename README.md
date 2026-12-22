@@ -29,6 +29,8 @@ Signing in and the map downloads need values which Garmin gives the Express clie
 
 On Windows GarminSync keeps its settings, the download cache and the WebView2 profile of its sign-in window in a `GarminSyncData` folder next to the program and writes nothing to `%APPDATA%` or `%LOCALAPPDATA%`, so copying the folder moves the app with its settings. If `GarminSyncData` can not be written (for example on a read-only drive) the app says so instead of writing somewhere else.
 
+A downloaded file is deleted once what it belongs to is installed. The files of an install that failed stay in the cache for the next try. Settings shows how much is kept there and Clear deletes all of it.
+
 The folder has:
 
 | File | What it is |

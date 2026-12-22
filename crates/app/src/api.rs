@@ -17,6 +17,9 @@ pub trait Api: Send + Sync {
     fn window_place(&self) -> Option<garminsync_backend::Place>;
     fn set_window_place(&self, p: garminsync_backend::Place);
     fn data_dir(&self) -> R<String>;
+    /// The bytes of the downloads kept, and deleting them (the bytes freed).
+    fn downloads_size(&self) -> R<u64>;
+    fn clear_downloads(&self) -> R<u64>;
     fn get_settings(&self) -> Settings;
     fn set_backup_folder(&self, folder: String) -> R<()>;
     fn forget_watch(&self, serial: String) -> R<Devices>;
@@ -82,6 +85,12 @@ impl Api for Real {
     }
     fn data_dir(&self) -> R<String> {
         self.0.data_dir()
+    }
+    fn downloads_size(&self) -> R<u64> {
+        self.0.downloads_size()
+    }
+    fn clear_downloads(&self) -> R<u64> {
+        self.0.clear_downloads()
     }
     fn get_settings(&self) -> Settings {
         self.0.get_settings()

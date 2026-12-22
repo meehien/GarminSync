@@ -545,6 +545,7 @@
   "download_salt": "mocksalt",
   "source": "Garmin Express 7.29.1.0"
  },
+ "downloads_size": 3300000000,
  "data_dir": "D:\\Tools\\GarminSync\\GarminSyncData",
  "map_preview": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMDAiIGhlaWdodD0iMzAwIj48cmVjdCB3aWR0aD0iMzAwIiBoZWlnaHQ9IjMwMCIgZmlsbD0iI2RkZCIvPjxwYXRoIGQ9Ik0yMDAgNDAgTDI0MCAxMjAgTDE4MCAyMDAgTDEyMCAyNjAgTDE1MCAxODAgWiIgZmlsbD0iIzYwYjhkYiIvPjwvc3ZnPg==",
  "fit_save": [

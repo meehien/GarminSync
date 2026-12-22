@@ -25,6 +25,8 @@ pub struct Flags {
     pub no_watch: bool,
     /// The keys of the last install.
     pub installed: Option<Vec<String>>,
+    /// The kept downloads were cleared.
+    pub cleared: bool,
 }
 
 pub struct Mock {
@@ -66,6 +68,14 @@ impl Api for Mock {
     fn set_window_place(&self, _: Place) {}
     fn data_dir(&self) -> R<String> {
         self.get("data_dir")
+    }
+    fn downloads_size(&self) -> R<u64> {
+        if self.flags.lock().unwrap().cleared { Ok(0) } else { self.get("downloads_size") }
+    }
+    fn clear_downloads(&self) -> R<u64> {
+        let n = self.downloads_size()?;
+        self.flags.lock().unwrap().cleared = true;
+        Ok(n)
     }
     fn get_settings(&self) -> Settings {
         self.get("get_settings").unwrap_or_default()

@@ -580,6 +580,16 @@ impl Backend {
         Ok(Some(Account { user: a.user, at: a.at }))
     }
 
+    /// The bytes of the downloads kept (installs that did not finish, map pictures).
+    pub fn downloads_size(&self) -> Result<u64, String> {
+        garminsync_core::cache::size().map_err(err)
+    }
+
+    /// Deletes them all; the bytes freed.
+    pub fn clear_downloads(&self) -> Result<u64, String> {
+        garminsync_core::cache::clear().map_err(err)
+    }
+
     pub fn sign_out(&self) -> Result<(), String> {
         connect::sign_out().map_err(err)
     }

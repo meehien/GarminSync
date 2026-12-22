@@ -274,7 +274,14 @@ fn settings(st: &State) -> Vec<Block> {
     let mut r3 = row("data", "Settings and downloads");
     r3.sub = s(&st.data_dir);
     r3.sub_mono = true;
-    out.push(list("settings", vec![r1, r2, r3]));
+    let mut r4 = row("downloads", "Downloads");
+    r4.sub = s(if st.downloads == 0 {
+        "Nothing kept. A download is deleted once it is installed.".to_string()
+    } else {
+        format!("{} kept: files of installs that did not finish, and map pictures", fmt_size(Some(st.downloads)))
+    });
+    r4.ends = bs(vec![btn("clear-downloads", "Clear").enabled(st.downloads > 0 && st.busy.is_none())]);
+    out.push(list("settings", vec![r1, r2, r3, r4]));
     out.push(note(if MAC {
         "GarminSync keeps its settings in that folder and its downloads in the Caches folder of your Library; the Garmin sign-in goes to the Keychain."
     } else {

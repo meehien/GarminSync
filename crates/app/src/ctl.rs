@@ -69,6 +69,8 @@ pub struct State {
     pub error: String,
     pub settings: Settings,
     pub data_dir: String,
+    /// The bytes of the downloads kept, read when Settings opens.
+    pub downloads: u64,
     pub show_more: bool,
     pub maximized: bool,
     pub music: Option<MusicList>,
@@ -1037,6 +1039,28 @@ impl Ctl {
         self.render();
     }
 
+    /// Settings opens at once, with the size of the downloads as last read.
+    pub async fn load_downloads(self: Rc<Self>) {
+        match self.call(|a| a.downloads_size()).await {
+            Ok(n) => self.st.borrow_mut().downloads = n,
+            Err(e) => self.fail(&e, "downloads"),
+        }
+        self.render();
+    }
+
+    /// Deletes the kept downloads. Not while something runs: an install
+    /// reads its files from there.
+    pub async fn clear_downloads(self: Rc<Self>) {
+        if self.st.borrow().busy.is_some() {
+            return;
+        }
+        match self.call(|a| a.clear_downloads()).await {
+            Ok(n) => self.note(&format!("downloads cleared, {} freed", fmt_size(Some(n)))),
+            Err(e) => self.fail(&e, "clear downloads"),
+        }
+        self.load_downloads().await;
+    }
+
     pub async fn sign_out(self: Rc<Self>) {
         match self.call(|a| a.sign_out()).await {
             Ok(()) => {
@@ -1221,7 +1245,8 @@ impl Ctl {
             s.busy = None;
             s.run = None;
         }
-        self.render();
+        // an install that failed keeps its files, one that finished deleted them
+        self.load_downloads().await;
     }
 
     pub async fn scan_apps(self: Rc<Self>) {

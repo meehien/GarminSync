@@ -162,6 +162,10 @@ pub fn wire(c: &Rc<Ctl>, ui: &AppWindow) {
             s.show_settings = !s.show_settings;
         }
         k.render();
+        if k.st.borrow().show_settings {
+            let k = k.clone();
+            spawn(async move { k.load_downloads().await });
+        }
     });
     let k = c.clone();
     ui.on_dialog_answer(move |a| k.close_dialog(a));
@@ -186,6 +190,7 @@ fn button(c: &Rc<Ctl>, block: &str, row: &str, id: &str) {
             c.st.borrow_mut().show_settings = false;
             c.render();
         }
+        ("settings", "clear-downloads") => spawn(async move { c.clear_downloads().await }),
         (_, "change-backup") => spawn(async move { c.choose_backup_folder().await }),
         ("account", "sign-in") => spawn(async move { c.sign_in().await }),
         ("account", "sign-out") => spawn(async move { c.sign_out().await }),

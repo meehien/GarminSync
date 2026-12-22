@@ -20,7 +20,7 @@ use garminsync_backend::Progress;
 pub const VIEWS: &[&str] = &[
     "overview", "updates", "install-one", "register", "updates-more", "apps-hidden", "apps", "music", "playlists", "playlist-new",
     "maps", "dialog", "map-info", "activities", "fit-save", "delete-activities", "restore-all", "backup", "settings", "garmin-mode",
-    "forget", "progress", "error", "missing-file", "no-watch",
+    "forget", "progress", "error", "missing-file", "no-watch", "clear-downloads",
 ];
 
 /// What the mock does for a view, set before the window starts.
@@ -224,6 +224,19 @@ async fn steps(c: &Rc<Ctl>, m: &Arc<Mock>, view: &str) -> Result<(), String> {
             c.ui.upgrade().unwrap().invoke_toggle_settings();
             flush().await;
             want(has_row(c, "OAuth1 consumer key"), "no keys")
+        }
+        "clear-downloads" => {
+            // Clear deletes the kept downloads and says how much that freed; there is nothing to clear after it.
+            c.ui.upgrade().unwrap().invoke_toggle_settings();
+            c.settled().await;
+            flush().await;
+            want(row(c, "Downloads")?.1.sub.contains("3.3 GB"), "no size of the downloads")?;
+            press_in_row(c, "Downloads", "Clear").await?;
+            c.settled().await;
+            flush().await;
+            want(m.flags.lock().unwrap().cleared, "not cleared")?;
+            want(c.st.borrow().log.iter().any(|l| l.contains("3.3 GB freed")), "no note of the space freed")?;
+            want(row(c, "Downloads")?.1.ends.iter().all(|e| !e.button.enabled), "Clear is still enabled")
         }
         "garmin-mode" => want(c.ui.upgrade().is_some_and(|u| u.get_garmin_mode()), "no note of the Garmin USB mode"),
         "forget" => {

@@ -222,10 +222,11 @@ fn fetch(dev: &DeviceXml, parts: &[String], out: &std::path::Path) -> Result<()>
         }
     };
     let mut got = Vec::new();
+    let mut dl = garminsync_core::cache::Downloads::default();
     for u in check.software.iter().filter(|u| want(u)) {
         let (dir, name) = u.target();
         let r = u.remote();
-        let local = garminsync_core::cache::fetch(&r, &salt, &mut |n, t| {
+        let local = dl.fetch(&r, &salt, &mut |n, t| {
             print!("\r{} {:.1}/{:.1} MB", u.part_number, n as f64 / 1e6, t as f64 / 1e6);
             let _ = std::io::stdout().flush();
         })?;
@@ -233,6 +234,7 @@ fn fetch(dev: &DeviceXml, parts: &[String], out: &std::path::Path) -> Result<()>
         let d = out.join(&dir);
         std::fs::create_dir_all(&d)?;
         std::fs::copy(&local, d.join(&name))?;
+        dl.finished();
         got.push(serde_json::json!({"part": u.part_number, "version": u.shown_version(), "name": u.product_name,
             "type": u.data_type, "target": format!("{dir}/{name}"), "url": r.urls[0], "md5": r.md5, "size": r.size,
             "notes": u.release_notes.iter().flat_map(|n| n.change_log.clone()).collect::<Vec<_>>()}));

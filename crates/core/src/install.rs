@@ -1,10 +1,11 @@
 //! Installs what the update services offer, the way Express does it: each
 //! file is downloaded into the cache (MD5 checked), then written next to the
-//! old one on the watch and swapped in.
+//! old one on the watch and swapped in. The downloads of what is installed are
+//! deleted at the end.
 
 use anyhow::{Result, bail};
 
-use crate::cache;
+use crate::cache::Downloads;
 use crate::mtp::Device;
 use crate::updates::{self, Check, Remote, Service, SoftwareUpdate, UniversalMap};
 
@@ -98,6 +99,7 @@ pub fn look_at_map_files(dev: &Device, check: &mut Check) -> Result<()> {
 /// Installs the offers named by `keys` (Offer::key): software parts with
 /// their metadata entries, then maps. `salt` is the download token salt.
 pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+    let mut dl = Downloads::default();
     let mut sw: Vec<&SoftwareUpdate> = check
         .software
         .iter()
@@ -107,10 +109,11 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
     for u in sw {
         let part = u.part_number.as_str();
         for f in std::iter::once(u).chain(check.meta_of(part)) {
-            let local = cache::fetch(&f.remote(), salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
+            let local = dl.fetch(&f.remote(), salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
             let (d, n) = f.target();
             put(dev, &if d.is_empty() { n } else { format!("{d}/{n}") }, &local, part, progress)?;
         }
+        dl.finished();
         progress(Progress::Installed { part });
     }
     // Files the installed maps need that the watch no longer has.
@@ -119,8 +122,9 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
     for key in keys.iter().filter_map(|k| k.strip_prefix("file:")) {
         let Some((_, c, r, maps)) = needed.iter().find(|(p, ..)| p == key) else { bail!("{key}: no installed map needs it") };
         let part = c.file_name.as_str();
-        let local = cache::fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
+        let local = dl.fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?;
         put(dev, &c.file_name, &local, part, progress)?;
+        dl.finished();
         progress(Progress::Installed { part });
         for m in maps {
             if !put_back_for.contains(&m.as_str()) {
@@ -144,11 +148,13 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
     }
     for key in keys.iter().filter(|k| k.starts_with("map:")) {
         let Some(m) = check.map(key) else { bail!("{key}: not offered any more, check again") };
-        install_map(dev, svc, check, m, salt, progress)?;
+        install_map(dev, svc, check, m, salt, &mut dl, progress)?;
+        dl.finished();
     }
     for key in keys.iter().filter(|k| k.starts_with("rmu:")) {
         let Some(m) = check.legacy_map(key) else { bail!("{key}: not offered any more, check again") };
-        install_legacy(dev, svc, check, m, salt, progress)?;
+        install_legacy(dev, svc, check, m, salt, &mut dl, progress)?;
+        dl.finished();
     }
     Ok(())
 }
@@ -157,7 +163,7 @@ pub fn install(dev: &Device, svc: &Service, check: &Check, keys: &[String], salt
 /// downloaded, the update activated, the files it replaces deleted, then the
 /// map, the files that come with it and their unlocks written, and the
 /// `.express` file Express leaves in the map folder.
-fn install_legacy(dev: &Device, svc: &Service, check: &Check, m: &crate::rmu::LegacyMap, salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+fn install_legacy(dev: &Device, svc: &Service, check: &Check, m: &crate::rmu::LegacyMap, salt: &str, dl: &mut Downloads, progress: &mut dyn FnMut(Progress)) -> Result<()> {
     let part = m.update.display_name.as_str();
     let plan = m.plan(&check.xml)?;
     let items: Vec<&crate::rmu::Item> = std::iter::once(&plan.map).chain(&plan.additions).collect();
@@ -188,7 +194,7 @@ fn install_legacy(dev: &Device, svc: &Service, check: &Check, m: &crate::rmu::Le
 
     let mut local = Vec::new();
     for i in &items {
-        local.push(cache::fetch(&i.remote, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?);
+        local.push(dl.fetch(&i.remote, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?);
     }
     // Nothing on the watch changes before every file is downloaded and the
     // update is activated.
@@ -216,7 +222,7 @@ fn install_legacy(dev: &Device, svc: &Service, check: &Check, m: &crate::rmu::Le
 
 /// One universal map: space check, the server's cleanup rules, downloads,
 /// activation, the new files, removal of the old ones, then the unlocks.
-fn install_map(dev: &Device, svc: &Service, check: &Check, m: &UniversalMap, salt: &str, progress: &mut dyn FnMut(Progress)) -> Result<()> {
+fn install_map(dev: &Device, svc: &Service, check: &Check, m: &UniversalMap, salt: &str, dl: &mut Downloads, progress: &mut dyn FnMut(Progress)) -> Result<()> {
     let part = m.display_name.as_str();
     let mut files: Vec<(updates::Content, Remote)> = m.files()?;
     if files.is_empty() {
@@ -248,7 +254,7 @@ fn install_map(dev: &Device, svc: &Service, check: &Check, m: &UniversalMap, sal
 
     let mut local = Vec::new();
     for (c, r) in &files {
-        local.push((c.file_name.clone(), cache::fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?));
+        local.push((c.file_name.clone(), dl.fetch(r, salt, &mut |done, total| progress(Progress::Download { part, done, total }))?));
     }
     // Everything is downloaded before the watch is touched, and the map is
     // activated only then, so a failure up to here leaves the watch as it was.
