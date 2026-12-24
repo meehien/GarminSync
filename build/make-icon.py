@@ -1,138 +1,128 @@
-"""Draws the app icon into crates/app/icons (icon.png and a multi-size
-icon.ico) and the same mark as ui/public/logo.svg. The mark is a blue
-triangle pointing up (in the spirit of Garmin's delta, not a copy of it) on
-a dark rounded square, with a white sync ring from 24 px up (16 px is too
-small for it). The title bar's SVG is the same drawing as a vector. For depth the
-triangle is shaded as a pyramid (a lighter left face and a darker right
-face), casts a soft shadow, and the square has a vertical gradient.
-Run from the repository root: python3 build/make-icon.py"""
+"""Draws the app icon: a map pin that opened into three pieces, with a globe
+turning in the middle. The pin is a delta upside down, and the globe is a
+triangle turned inside itself again and again, each layer a little smaller,
+lying on the one before and casting its shadow on it. The light comes from
+the top left. There is no background, only the icon for the Mac's Dock is on
+a light tile, where the blue of the globe is clear on a light and a dark Dock.
+
+Writes crates/app/ui/icon.svg (the drawing), crates/app/ui/logo.svg (a simpler
+one for the title bar and the small sizes), and from them crates/app/icons:
+icon.ico for Windows and icon-mac-<size>.png for the Mac.
+Needs rsvg-convert. Run from the repository root: python3 build/make-icon.py"""
 import math
 import struct
-import zlib
+import subprocess
 
-LIGHT_FACE = (38, 156, 222)
-DARK_FACE = (0, 98, 160)
-TILE_TOP = (52, 52, 56)
-TILE_BOTTOM = (20, 20, 22)
-WHITE = (255, 255, 255)
-SS = 4  # supersampling per axis, for smooth edges
-RING_FROM = 24  # smallest size in px that gets the sync ring
-
-
-def inside_triangle(x, y, n):
-    # Upward triangle, a little below the centre so that it looks balanced.
-    top = (n * 0.5, n * 0.15)
-    left = (n * 0.15, n * 0.80)
-    right = (n * 0.85, n * 0.80)
-
-    def side(a, b):
-        return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
-
-    s1, s2, s3 = side(top, left), side(left, right), side(right, top)
-    return (s1 <= 0 and s2 <= 0 and s3 <= 0) or (s1 >= 0 and s2 >= 0 and s3 >= 0)
-
-
-def in_rounded_square(x, y, n):
-    r = n * 0.22
-    cx, cy = min(max(x, r), n - r), min(max(y, r), n - r)
-    return math.hypot(x - cx, y - cy) <= r
-
-
-def in_ring(x, y, n):
-    # Two arcs with a gap at the top right and bottom left, like a sync sign.
-    cx, cy = n * 0.5, n * 0.60
-    r = math.hypot(x - cx, y - cy)
-    if not (n * 0.105 <= r <= n * 0.155):
-        return False
-    a = math.degrees(math.atan2(y - cy, x - cx)) % 360
-    return not (300 <= a <= 345 or 120 <= a <= 165)
+ORANGE = ["#ff9f1c", "#ff7a2f", "#f2542d"]
+GLOBE = [("#0077a8", "#8fe3f0"), ("#1f9d55", "#c9f28b"), ("#00a6c8", "#c6f6f4")]
+CORE = "#fffbe0"
+PIN_SHADE, GLOBE_SHADE = "#5a1a00", "#04263a"
+SMALL_TO = 24  # the largest size in px drawn from logo.svg
+ICO = [16, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256]
+MAC = [32, 256, 1024]
 
 
 def mix(a, b, t):
-    return tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3))
+    f = lambda c: [int(c[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(f(a), f(b)))
 
 
-def pixel(x, y, n):
-    if not in_rounded_square(x, y, n):
-        return None
-    if inside_triangle(x, y, n):
-        if n >= RING_FROM and in_ring(x, y, n):
-            return WHITE
-        if n >= RING_FROM and in_ring(x - n * 0.012, y - n * 0.018, n):
-            return mix(DARK_FACE, (0, 0, 0), 0.35)  # the ring's shadow
-        # Two faces of a pyramid meeting on the line from the apex down the
-        # middle; each face gets a little lighter towards the top.
-        face = LIGHT_FACE if x < n * 0.5 else DARK_FACE
-        return mix(face, (255, 255, 255), max(0.0, 0.18 - y / n * 0.22))
-    tile = mix(TILE_TOP, TILE_BOTTOM, y / n)
-    if n >= 24:
-        # Soft shadow below the triangle: darker the closer to it.
-        for k, d in enumerate((0.025, 0.045, 0.065)):
-            if inside_triangle(x, y - n * d, n):
-                return mix(tile, (0, 0, 0), 0.55 - 0.15 * k)
-    return tile
+def lerp(p, q, t):
+    return p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t
 
 
-def png(n):
-    rows = bytearray()
-    for y in range(n):
-        rows.append(0)
-        for x in range(n):
-            acc = [0, 0, 0, 0]
-            for sy in range(SS):
-                for sx in range(SS):
-                    c = pixel(x + (sx + 0.5) / SS, y + (sy + 0.5) / SS, n)
-                    if c:
-                        acc[0] += c[0]
-                        acc[1] += c[1]
-                        acc[2] += c[2]
-                        acc[3] += 1
-            k = acc[3]
-            if k:
-                rows += bytes((acc[0] // k, acc[1] // k, acc[2] // k, 255 * k // (SS * SS)))
-            else:
-                rows += bytes(4)
-
-    def chunk(t, d):
-        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
-
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b""))
+def middle(pts):
+    return sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts)
 
 
-sizes = [16, 24, 32, 48, 64, 256]
-images = [png(s) for s in sizes]
-ico = struct.pack("<HHH", 0, 1, len(sizes))
-offset = 6 + 16 * len(sizes)
-for s, d in zip(sizes, images):
-    ico += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(d), offset)
-    offset += len(d)
-ico += b"".join(images)
-open("crates/app/icons/icon.ico", "wb").write(ico)
-open("crates/app/icons/icon.png", "wb").write(images[-1])
-
-# The same mark for the title bar, as a vector in a 16 x 16 box with the
-# geometry and colours used above.
-def hexc(c):
-    return "#%02x%02x%02x" % c
+def light(a, b):
+    """How much the side a-b of a clockwise polygon faces the light: 1 to -1."""
+    return ((b[0] - a[0]) * 0.87 - (b[1] - a[1]) * 0.5) / math.hypot(b[0] - a[0], b[1] - a[1])
 
 
-def arc(a0, a1, r, cx=8.0, cy=9.6):
-    p = lambda a: (cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a)))
-    (x0, y0), (x1, y1) = p(a0), p(a1)
-    return "M%.2f %.2fA%.2f %.2f 0 0 1 %.2f %.2f" % (x0, y0, r, r, x1, y1)
+def turned(pts, t):
+    return [lerp(pts[i], pts[(i + 1) % 3], t) for i in range(3)]
 
 
-ring = arc(345, 480, 2.08) + arc(165, 300, 2.08)
-svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
-<defs><linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{hexc(TILE_TOP)}"/><stop offset="1" stop-color="{hexc(TILE_BOTTOM)}"/></linearGradient>
-<linearGradient id="l" x1="0" y1="2.4" x2="0" y2="12.8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{hexc(mix(LIGHT_FACE, WHITE, 0.147))}"/><stop offset="1" stop-color="{hexc(LIGHT_FACE)}"/></linearGradient>
-<linearGradient id="d" x1="0" y1="2.4" x2="0" y2="12.8" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="{hexc(mix(DARK_FACE, WHITE, 0.147))}"/><stop offset="1" stop-color="{hexc(DARK_FACE)}"/></linearGradient></defs>
-<rect width="16" height="16" rx="3.52" fill="url(#t)"/>
-<path d="M8 3.12 2.4 13.52H13.6z" fill="#000" opacity=".35"/>
-<path d="M8 2.4 8 12.8H2.4z" fill="url(#l)"/><path d="M8 2.4 13.6 12.8H8z" fill="url(#d)"/>
-<path d="{ring}" transform="translate(.19 .29)" fill="none" stroke="{hexc(mix(DARK_FACE, (0, 0, 0), 0.35))}" stroke-width=".8"/>
-<path d="{ring}" fill="none" stroke="#fff" stroke-width=".8"/>
-</svg>
-"""
-open("ui/public/logo.svg", "w").write(svg)
+def n(v):
+    return f"{round(v, 1):g}"
+
+
+class Drawing:
+    def __init__(self, edges):
+        self.defs, self.body, self.edges = [], [], edges
+
+    def facet(self, pts, p, q, stops):
+        """A polygon with a gradient from p to q; the thin line in the same
+        paint keeps the background from showing between facets that touch."""
+        i = f"g{len(self.defs)}"
+        self.defs.append(f'<linearGradient id="{i}" gradientUnits="userSpaceOnUse" x1="{n(p[0])}" y1="{n(p[1])}" x2="{n(q[0])}" y2="{n(q[1])}">'
+                         + "".join(f'<stop offset="{o:g}" stop-color="{c}"/>' for o, c in stops) + "</linearGradient>")
+        d = "M" + " L".join(f"{n(x)} {n(y)}" for x, y in pts) + "Z"
+        self.body.append(f'<path d="{d}" fill="url(#{i})" stroke="url(#{i})" stroke-width=".7" stroke-linejoin="round"/>')
+
+    def edge(self, a, b, w):
+        k = light(a, b)
+        if self.edges and k > 0:
+            self.body.append(f'<path d="M{n(a[0])} {n(a[1])}L{n(b[0])} {n(b[1])}" stroke="#fff" stroke-opacity="{0.25 + 0.5 * k:.2f}" stroke-width="{w:g}" fill="none"/>')
+
+
+def draw(steps, turn, gap, edges):
+    g = Drawing(edges)
+    pin = [(128 + (x - 128) * 0.93, 122 + (y - 130) * 0.93) for x, y in ((8, 26), (248, 26), (128, 234))]
+    globe, c = turned(pin, 0.3), middle(pin)
+    # the pin: three corners, each folded down the middle and moved outwards
+    for i in range(3):
+        t = [globe[i], pin[(i + 1) % 3], globe[(i + 1) % 3]]
+        m = middle(t)
+        k = gap / math.hypot(m[0] - c[0], m[1] - c[1])
+        t = [(x + (m[0] - c[0]) * k, y + (m[1] - c[1]) * k) for x, y in t]
+        fold = lerp(t[0], t[2], 0.5)
+        for pts, l in (([t[0], t[1], fold], light(t[0], t[1])), ([fold, t[1], t[2]], light(t[1], t[2]))):
+            g.facet(pts, t[1], fold, [(0, mix(ORANGE[i], "#ffffff", 0.2 + 0.22 * l)), (1, mix(ORANGE[i], PIN_SHADE, 0.22 - 0.22 * l))])
+        g.edge(t[0], t[1], 1.6)
+        g.edge(t[1], t[2], 1.6)
+        g.edge(fold, t[1], 1.2)
+    # the globe
+    for s in range(steps):
+        inner = turned(globe, turn)
+        for i in range(3):
+            a, far, b = inner[i], globe[(i + 1) % 3], inner[(i + 1) % 3]
+            col = mix(*GLOBE[i], s / max(steps - 1, 1) * (1 if edges else 0.6))
+            t = ((far[0] - a[0]) * (b[0] - a[0]) + (far[1] - a[1]) * (b[1] - a[1])) / ((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2)
+            k = 0.5 - 0.5 * light(a, b)
+            deep = 0.5 * (1 - 0.5 * s / steps)
+            g.facet([a, far, b], lerp(a, b, t), far, [(0, mix(col, GLOBE_SHADE, deep * (0.35 + 0.65 * k))),
+                                                      (0.45, mix(col, GLOBE_SHADE, 0.1 * deep)), (1, mix(col, "#ffffff", 0.2 * (1 - k)))])
+        for i in range(3):
+            g.edge(inner[i], inner[(i + 1) % 3], 1.6 - s * 0.12)
+        globe = inner
+    g.facet(globe, min(globe), max(globe), [(0, "#ffffff"), (1, CORE)])
+    return "<defs>" + "".join(g.defs) + "</defs>\n" + "\n".join(g.body)
+
+
+def svg(inside, box=256):
+    return f'<svg xmlns="http://www.w3.org/2000/svg" width="{box}" height="{box}" viewBox="0 0 {box} {box}">{inside}</svg>\n'
+
+
+def png(text, size):
+    return subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size)], input=text.encode(), stdout=subprocess.PIPE, check=True).stdout
+
+
+full, small = draw(6, 0.2, 13, True), draw(2, 0.26, 17, False)
+open("crates/app/ui/icon.svg", "w").write(svg(full))
+open("crates/app/ui/logo.svg", "w").write(svg(small))
+
+images = [png(svg(small if s <= SMALL_TO else full), s) for s in ICO]
+head, at = struct.pack("<HHH", 0, 1, len(ICO)), 6 + 16 * len(ICO)
+for s, d in zip(ICO, images):
+    head += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(d), at)
+    at += len(d)
+open("crates/app/icons/icon.ico", "wb").write(head + b"".join(images))
+
+# The drawing sits lower than the middle of its outline: the weight of a
+# triangle that points down is near its top, so it would look too high.
+TILE = ('<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e9e4da"/></linearGradient>'
+        '<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/><g transform="translate(212.7 253.2) scale(2.36)">')
+for s in MAC:
+    open(f"crates/app/icons/icon-mac-{s}.png", "wb").write(png(svg(TILE + (small if s <= SMALL_TO else full) + "</g>", 1024), s))

@@ -60,7 +60,7 @@ rm -rf "$tmp/app" && mkdir -p "$tmp/app"
     rm -rf /target/GarminSync.app && mkdir -p $A/MacOS $A/Resources
     R=/target/aarch64-apple-darwin/release
     cp $R/GarminSync $R/GarminSync-cli $A/MacOS/
-    png2icns $A/Resources/GarminSync.icns crates/app/icons/icon.png >/dev/null
+    png2icns $A/Resources/GarminSync.icns crates/app/icons/icon-mac-*.png >/dev/null
     cat > $A/Info.plist <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
