@@ -281,7 +281,9 @@ fn settings(st: &State) -> Vec<Block> {
         format!("{} kept: files of installs that did not finish, and map pictures", fmt_size(Some(st.downloads)))
     });
     r4.ends = bs(vec![btn("clear-downloads", "Clear").enabled(st.downloads > 0 && st.busy.is_none())]);
-    out.push(list("settings", vec![r1, r2, r3, r4]));
+    let mut r5 = row("version", "Version");
+    r5.sub = s(env!("CARGO_PKG_VERSION"));
+    out.push(list("settings", vec![r1, r2, r3, r4, r5]));
     out.push(note(if MAC {
         "GarminSync keeps its settings in that folder and its downloads in the Caches folder of your Library; the Garmin sign-in goes to the Keychain."
     } else {

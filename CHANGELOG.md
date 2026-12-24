@@ -1,0 +1,19 @@
+# Versions
+
+The number is in `Cargo.toml` and everything else takes it from there. The middle number goes up with a new function and the last one with a fix. The tag of a version is `v` and its number.
+
+## 0.2.0 (2026-12-24)
+
+- The window is drawn by the program itself (Slint) and no longer by a web page in WebView2 (#57, #59).
+- Garmin's sign-in page opens in a window of GarminSync (#60).
+- Nothing is written to the watch without being asked: missing map files are listed in Updates with Put back (#61).
+- The files of a pending map update do not count as missing (#63).
+- Put back activates the maps whose files it writes (#64).
+- Downloads are deleted once they are installed, and Settings has a button for the ones left (#65).
+- With no watch connected the empty page is in the middle of the window (#62).
+- New icon (#66).
+- Settings and `GarminSync-cli --version` show the version (#67).
+
+## 0.1.0 (2026-12-20)
+
+The first version for Windows and for the Mac, with its window in WebView2: updates, maps, backups, music, playlists, activities, Connect IQ apps and Garmin's sign-in. Every build up to this one had the number 0.1.0.

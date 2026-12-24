@@ -223,6 +223,7 @@ async fn steps(c: &Rc<Ctl>, m: &Arc<Mock>, view: &str) -> Result<(), String> {
         "settings" => {
             c.ui.upgrade().unwrap().invoke_toggle_settings();
             flush().await;
+            want(row(c, "Version")?.1.sub == env!("CARGO_PKG_VERSION"), "not the version of the build")?;
             want(has_row(c, "OAuth1 consumer key"), "no keys")
         }
         "clear-downloads" => {

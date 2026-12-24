@@ -1842,7 +1842,7 @@ dependencies = [
 
 [[package]]
 name = "garminsync-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -1860,7 +1860,7 @@ dependencies = [
 
 [[package]]
 name = "garminsync-backend"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "garminsync-core",
  "hex",
@@ -1873,7 +1873,7 @@ dependencies = [
 
 [[package]]
 name = "garminsync-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "garminsync-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hex",

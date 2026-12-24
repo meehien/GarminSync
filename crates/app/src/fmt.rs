@@ -85,4 +85,12 @@ mod tests {
         assert_eq!(fmt_km(Some(14310.0)), "14.3 km");
         assert_eq!(fmt_km(Some(0.0)), "");
     }
+
+    /// A new number needs its entry in CHANGELOG.md, and the other way round.
+    #[test]
+    fn the_changelog_starts_with_this_version() {
+        let log = include_str!("../../../CHANGELOG.md");
+        let first = log.lines().find_map(|l| l.strip_prefix("## ")).unwrap();
+        assert_eq!(first.split(' ').next(), Some(env!("CARGO_PKG_VERSION")));
+    }
 }

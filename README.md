@@ -95,6 +95,10 @@ Layout:
 | `crates/app` | the app (Windows and macOS): the window in `ui/*.slint`, its state and steps in `src/ctl.rs`, what each tab shows in `src/view.rs`, the icon in `icons` |
 | `build` | build containers (Windows and Mac), the icon and the checks of the window |
 
+## Versions
+
+The version is in `Cargo.toml`. The app shows it in Settings, `GarminSync-cli --version` prints it, and it is in the file properties of the Windows programs and in the name of the Mac installer. `CHANGELOG.md` says what is new in each one. A test fails if its first entry is not the version being built.
+
 ## Notes
 
 GarminSync is not made by or affiliated with Garmin. The firmware and content packs are downloaded from Garmin's servers by each user, in the same way Express does it, so none of them are part of this repository. Backups and dumps hold personal data, the `.gitignore` keeps them out of the repository.

@@ -123,6 +123,6 @@ open("crates/app/icons/icon.ico", "wb").write(head + b"".join(images))
 # The drawing sits lower than the middle of its outline: the weight of a
 # triangle that points down is near its top, so it would look too high.
 TILE = ('<linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e9e4da"/></linearGradient>'
-        '<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/><g transform="translate(212.7 253.2) scale(2.36)">')
+        '<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/><g transform="translate(142.9 188.3) scale(2.9)">')
 for s in MAC:
     open(f"crates/app/icons/icon-mac-{s}.png", "wb").write(png(svg(TILE + (small if s <= SMALL_TO else full) + "</g>", 1024), s))
