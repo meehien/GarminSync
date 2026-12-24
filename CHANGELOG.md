@@ -2,6 +2,10 @@
 
 The number is in `Cargo.toml` and everything else takes it from there. The middle number goes up with a new function and the last one with a fix. The tag of a version is `v` and its number.
 
+## 0.2.1 (2026-12-24)
+
+- `GarminSync-cli.exe` has the icon and the version in its file properties, as `GarminSync.exe` (#67).
+
 ## 0.2.0 (2026-12-24)
 
 - The window is drawn by the program itself (Slint) and no longer by a web page in WebView2 (#57, #59).
