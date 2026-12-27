@@ -172,12 +172,10 @@ pub struct Auth {
 }
 
 /// An app of the Connect IQ store as the update check returns it.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default)]
 pub struct IqItem {
     pub app_id: String,
     pub name: String,
-    #[serde(rename = "type")]
     pub kind: String,
     pub size: u64,
     pub latest_internal_version_number: u64,
@@ -327,7 +325,8 @@ impl Connect {
         }
         let list: Vec<Value> = apps.iter().map(|(u, v)| json!({ "appId": app_guid(u), "internalVersionNumber": v })).collect();
         let body = json!({ "apps": list, "deviceSKU": sku, "locale": self.locale });
-        Self::json(self.post_json(&format!("{SERVICES}/express/appstore/rest/apps/updates"), &body)?, "app updates")
+        let v: Value = Self::json(self.post_json(&format!("{SERVICES}/express/appstore/rest/apps/updates"), &body)?, "app updates")?;
+        store_items(&v).context("app updates")
     }
 
     /// Asks Garmin to send these app versions to the watch; they then wait in
@@ -335,16 +334,11 @@ impl Connect {
     pub fn iq_install(&self, unit_id: &str, apps: &[(String, u64)]) -> Result<()> {
         let list: Vec<Value> = apps.iter().map(|(g, v)| json!({ "appId": g, "internalVersionNumber": v })).collect();
         let unit: u64 = unit_id.parse().context("unit id")?;
-        let r: Vec<Value> = Self::json(
+        let r: Value = Self::json(
             self.post_json(&format!("{SERVICES}/express/appstore/rest/apps/installApps"), &json!({ "apps": list, "unitId": unit }))?,
             "install apps",
         )?;
-        for s in &r {
-            if s["status"].as_i64() != Some(200) {
-                bail!("Garmin refused {}: status {}", s["appId"], s["status"]);
-            }
-        }
-        Ok(())
+        all_queued(&r)
     }
 
     pub fn messages(&self, unit_id: &str) -> Result<Vec<Message>> {
@@ -546,6 +540,38 @@ fn queue(v: &Value) -> Result<Vec<Message>> {
             })
         })
         .collect()
+}
+
+/// The apps in the reply of the store's update check. An entry without an
+/// app id or a version is an error: it would read as "no update".
+fn store_items(v: &Value) -> Result<Vec<IqItem>> {
+    v.as_array()
+        .context("the reply is not a list")?
+        .iter()
+        .map(|i| {
+            Ok(IqItem {
+                app_id: same_guid(&text(i, "appId")?),
+                name: text(i, "name")?,
+                kind: text(i, "type")?,
+                // Only shown.
+                size: number(i, "size").ok().flatten().unwrap_or(0),
+                latest_internal_version_number: number(i, "latestInternalVersionNumber")?.context("an app without latestInternalVersionNumber")?,
+                latest_version_name: text(i, "latestVersionName")?,
+                permissions_changed: flag(i, "permissionsChanged")?,
+            })
+        })
+        .map(|i| i.and_then(|i| if i.app_id.is_empty() { bail!("an app without appId") } else { Ok(i) }))
+        .collect()
+}
+
+/// Whether the store queued every app it was asked to install.
+fn all_queued(v: &Value) -> Result<()> {
+    for s in v.as_array().context("install apps: the reply is not a list")? {
+        if number(s, "status").ok().flatten() != Some(200) {
+            bail!("Garmin refused {}: status {}", member(s, "appId"), member(s, "status"));
+        }
+    }
+    Ok(())
 }
 
 /// Where the file of a message is.
@@ -786,6 +812,27 @@ mod tests {
         assert!(address(&MetaData::default()).is_err());
         let m = MetaData { message_url: "/a/2".into(), ..Default::default() };
         assert_eq!(address(&m).unwrap(), format!("{CONNECT}/a/2"));
+    }
+
+    #[test]
+    fn reads_the_store_items_in_any_spelling() {
+        let id = "4fe33ce0-1122-3344-5566-778899aabbcc";
+        let v = serde_json::json!([
+            {"appId": id, "name": null, "type": "watch-app", "size": -1, "latestInternalVersionNumber": "12", "latestVersionName": null, "permissionsChanged": null},
+            {"AppId": "4FE33CE0112233445566778899AABBCC", "Name": "Clock", "Type": 1, "Size": 5, "LatestInternalVersionNumber": 13, "LatestVersionName": "1.3", "PermissionsChanged": true}
+        ]);
+        let i = store_items(&v).unwrap();
+        assert_eq!(i.iter().map(|i| (i.app_id.as_str(), i.latest_internal_version_number, i.size, i.permissions_changed)).collect::<Vec<_>>(), [(id, 12, 0, false), (id, 13, 5, true)]);
+        assert!(store_items(&serde_json::json!([])).unwrap().is_empty());
+        assert!(store_items(&serde_json::json!([{"appId": id}])).is_err());
+        assert!(store_items(&serde_json::json!([{"latestInternalVersionNumber": 1}])).is_err());
+    }
+
+    #[test]
+    fn reads_the_install_status_in_any_spelling() {
+        assert!(all_queued(&serde_json::json!([{"appId": "a", "status": 200}, {"AppId": "b", "Status": "200"}])).is_ok());
+        assert!(all_queued(&serde_json::json!([{"appId": "a", "status": 200}, {"appId": "b", "status": 404}])).is_err());
+        assert!(all_queued(&serde_json::json!([{"appId": "a"}])).is_err());
     }
 
     #[test]
