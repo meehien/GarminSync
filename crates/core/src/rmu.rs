@@ -188,10 +188,14 @@ pub fn full_unit_info(x: &DeviceXml) -> Result<Value> {
     }))
 }
 
+/// The update type of a map which has to be bought.
+const PURCHASABLE: i32 = 4;
+
 /// The map updates in a reply of GetPreloadedMapUpdates; null means none.
 fn offered(r: &Value) -> Result<Vec<MapUpdate>> {
     let updates: Option<Vec<MapUpdate>> = serde_json::from_value(r["MapUpdates"].clone()).context("map updates")?;
-    Ok(updates.unwrap_or_default())
+    // Express does not offer the ones which have to be bought first.
+    Ok(updates.unwrap_or_default().into_iter().filter(|u| u.update_type != PURCHASABLE).collect())
 }
 
 fn preloaded_request(x: &DeviceXml, locale: &str, with_xml: bool) -> Result<Value> {
@@ -667,6 +671,12 @@ mod tests {
         };
         assert!(new("006-D7672-13"));
         assert!(!new("006-D7672-99"));
+    }
+
+    #[test]
+    fn updates_to_buy_are_not_offered() {
+        let u = offered(&json!({ "MapUpdates": [{ "PartNumber": "REC-A-1", "UpdateType": 4 }, { "PartNumber": "REC-B-1", "UpdateType": 1 }] })).unwrap();
+        assert_eq!(u.iter().map(|u| u.part_number.as_str()).collect::<Vec<_>>(), ["REC-B-1"]);
     }
 
     #[test]
