@@ -304,7 +304,7 @@ impl UniversalMap {
         let Some(o) = self.option() else { return Ok(vec![]) };
         let mut out = Vec::new();
         for c in &o.files {
-            let Some(d) = c.deliverable_options.iter().find(|d| d.kind == 1) else { continue };
+            let d = c.deliverable_options.iter().find(|d| d.kind == 1).with_context(|| format!("{}: the service names no download for it", c.file_name))?;
             let urls = if d.url.starts_with("http") {
                 vec![d.url.clone()]
             } else {
@@ -944,6 +944,14 @@ mod tests {
         let m = r.into_maps();
         assert_eq!(m[0].files_to_remove.iter().map(|f| f.file_name.as_str()).collect::<Vec<_>>(), ["Garmin/a.img"]);
         assert_eq!(m[0].file_cleanup_rules.len(), 1);
+    }
+
+    #[test]
+    fn a_map_file_without_a_download_is_an_error() {
+        let mut m = map("006-T", 0, false);
+        assert_eq!(m.files().unwrap().len(), 2);
+        m.install_options[0].files[1].deliverable_options[0].kind = 2;
+        assert!(m.files().unwrap_err().to_string().contains("s.sid"));
     }
 
     #[test]

@@ -8,7 +8,7 @@
 
 use crate::device_xml::DeviceXml;
 use crate::updates::{Remote, Service};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
@@ -366,7 +366,13 @@ impl LegacyMap {
         let mut taken = vec![map_path.to_ascii_lowercase()];
         let mut additions = Vec::new();
         for c in self.additions(x) {
-            let Some(remote) = c.file(hosts) else { continue };
+            let Some(remote) = c.file(hosts) else {
+                // Express builds such a file from the parts its manifest lists.
+                if c.urls.iter().any(|u| u.kind == 2) {
+                    bail!("{name}: {} only comes as a download manifest, which GarminSync can not install", c.part_number);
+                }
+                continue;
+            };
             let url_name = c.file_name().unwrap_or_default().to_string();
             let t = x.input(&c.content_type).with_context(|| format!("{name}: the watch has no data type {}", c.content_type))?;
             let (stem, ext) = url_name.rsplit_once('.').unwrap_or((&url_name, ""));
@@ -631,6 +637,17 @@ mod tests {
         assert_eq!(m.main().unwrap().part_number, "006-FILE");
         let m = map(json!({}), json!({ "AvailableContents": [none] }));
         assert!(m.main().is_none());
+    }
+
+    #[test]
+    fn an_addition_with_only_a_manifest_stops_the_install() {
+        let mut c = content("006-M", "PreProgrammedMaps", "a/m.img", 1);
+        c["AdditionalContent"] = json!([{ "PartNumber": "006-DEM", "ContentType": "TopoActiveDEM", "Urls": [{ "Type": 2, "Url": "https://d/m.xml", "Size": 5 }] }]);
+        let e = map(json!({ "DisplayName": "Map" }), json!({ "AvailableContents": [c] })).plan(&xml()).unwrap_err();
+        assert!(e.to_string().contains("006-DEM"), "{e}");
+        // One without any file is left out, as Express does.
+        c["AdditionalContent"] = json!([{ "PartNumber": "006-DEM", "ContentType": "TopoActiveDEM", "Urls": null }]);
+        assert!(map(json!({}), json!({ "AvailableContents": [c] })).plan(&xml()).unwrap().additions.is_empty());
     }
 
     #[test]
