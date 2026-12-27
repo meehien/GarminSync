@@ -186,8 +186,7 @@ pub struct IqItem {
 }
 
 /// A file waiting for the watch in Connect's device message queue.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default)]
 pub struct Message {
     pub message_id: u64,
     pub message_type: String,
@@ -195,16 +194,14 @@ pub struct Message {
     pub meta_data: Option<MetaData>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default)]
 pub struct MetaData {
     pub message_url: String,
     pub absolute: bool,
     pub app_details: Option<AppDetails>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, Default)]
 pub struct AppDetails {
     pub id: String,
 }
@@ -352,16 +349,12 @@ impl Connect {
 
     pub fn messages(&self, unit_id: &str) -> Result<Vec<Message>> {
         let v: Value = Self::json(self.get(&format!("{CONNECT}/device-service/devicemessage/messages?device_id={unit_id}"))?, "device messages")?;
-        Ok(serde_json::from_value(v["messages"].clone()).unwrap_or_default())
+        queue(&v).context("device messages")
     }
 
     /// The file of a message; None when there is nothing to write.
     pub fn download(&self, m: &MetaData) -> Result<Option<Vec<u8>>> {
-        let url = if m.absolute || m.message_url.starts_with("http") {
-            m.message_url.clone()
-        } else {
-            format!("{CONNECT}/{}", m.message_url.trim_start_matches('/'))
-        };
+        let url = address(m)?;
         let r = self.headers(ureq::get(&url), "GET", &url, true).header("Accept", "application/octet-stream, application/json, */*").call();
         match r {
             Ok(mut r) if r.status() == 204 => {
@@ -479,6 +472,92 @@ fn matched(v: &Value, created: u32) -> Option<u64> {
 /// configuration service writes DataTypes, the Connect services dataTypes.
 fn member<'a>(v: &'a Value, name: &str) -> &'a Value {
     v.as_object().and_then(|o| o.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))).map_or(&Value::Null, |(_, v)| v)
+}
+
+/// A text member; "" when it is absent or null.
+fn text(v: &Value, name: &str) -> Result<String> {
+    match member(v, name) {
+        Value::Null => Ok(String::new()),
+        Value::String(s) => Ok(s.clone()),
+        Value::Number(n) => Ok(n.to_string()),
+        _ => bail!("{name} is not a text"),
+    }
+}
+
+/// A number member, also one written as a string; None when it is absent or
+/// null.
+fn number(v: &Value, name: &str) -> Result<Option<u64>> {
+    let m = member(v, name);
+    if m.is_null() {
+        return Ok(None);
+    }
+    m.as_u64().or_else(|| m.as_str()?.trim().parse().ok()).map(Some).with_context(|| format!("{name} is not a number"))
+}
+
+/// A yes or no member; no when it is absent or null.
+fn flag(v: &Value, name: &str) -> Result<bool> {
+    match member(v, name) {
+        Value::Null => Ok(false),
+        Value::Bool(b) => Ok(*b),
+        Value::String(s) if s.eq_ignore_ascii_case("true") => Ok(true),
+        Value::String(s) if s.eq_ignore_ascii_case("false") => Ok(false),
+        _ => bail!("{name} is not true or false"),
+    }
+}
+
+/// An app id as `app_guid` writes it, whatever the case and the dashes.
+fn same_guid(id: &str) -> String {
+    let hex = id.replace(['-', '{', '}'], "");
+    if hex.len() == 32 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        app_guid(&hex)
+    } else {
+        id.to_string()
+    }
+}
+
+/// The messages in the reply of the device message queue. Members can be
+/// null (a file which is no app has no app details); a reply that cannot be
+/// read is an error, not an empty queue.
+fn queue(v: &Value) -> Result<Vec<Message>> {
+    if !v.is_object() {
+        bail!("the reply is not an object");
+    }
+    let list = match member(v, "messages") {
+        Value::Null => return Ok(vec![]),
+        m => m.as_array().context("messages is not a list")?,
+    };
+    list.iter()
+        .map(|m| {
+            let meta = member(m, "metaData");
+            let app = member(meta, "appDetails");
+            Ok(Message {
+                message_id: number(m, "messageId")?.context("a message without messageId")?,
+                message_type: text(m, "messageType")?,
+                device_xml_data_type: text(m, "deviceXmlDataType")?,
+                meta_data: if meta.is_null() {
+                    None
+                } else {
+                    Some(MetaData {
+                        message_url: text(meta, "messageUrl")?,
+                        absolute: flag(meta, "absolute")?,
+                        app_details: if app.is_null() { None } else { Some(AppDetails { id: same_guid(&text(app, "id")?) }) },
+                    })
+                },
+            })
+        })
+        .collect()
+}
+
+/// Where the file of a message is.
+fn address(m: &MetaData) -> Result<String> {
+    if m.message_url.is_empty() {
+        bail!("Garmin's message has no address for its file");
+    }
+    Ok(if m.absolute || m.message_url.starts_with("http") {
+        m.message_url.clone()
+    } else {
+        format!("{CONNECT}/{}", m.message_url.trim_start_matches('/'))
+    })
 }
 
 /// The upload places in the reply of the upload configuration service.
@@ -676,6 +755,37 @@ mod tests {
         assert_eq!(processing(&h).unwrap().1, Duration::from_millis(250));
         h.insert("location", "https://a.example/other".parse().unwrap());
         assert!(processing(&h).is_none());
+    }
+
+    #[test]
+    fn reads_the_queue_with_null_members() {
+        let v = serde_json::json!({"serviceHost": null, "messages": [
+            {"messageId": 1, "messageType": "courses", "deviceXmlDataType": null, "metaData": null},
+            {"messageId": "2", "messageType": null, "deviceXmlDataType": "FIT_TYPE_6", "metaData": {"messageUrl": "a/2", "absolute": null, "appDetails": null}},
+            {"MessageId": 3, "MessageType": "app", "DeviceXmlDataType": "IQWatchApps", "MetaData":
+                {"MessageUrl": "https://a.example/3", "Absolute": true, "AppDetails": {"Id": "4FE33CE0112233445566778899AABBCC"}}}
+        ]});
+        let q = queue(&v).unwrap();
+        assert_eq!(q.iter().map(|m| m.message_id).collect::<Vec<_>>(), [1, 2, 3]);
+        assert!(q[0].meta_data.is_none());
+        let m = q[2].meta_data.as_ref().unwrap();
+        assert!(m.absolute);
+        assert_eq!(m.app_details.as_ref().unwrap().id, "4fe33ce0-1122-3344-5566-778899aabbcc");
+    }
+
+    #[test]
+    fn an_unreadable_queue_is_not_an_empty_one() {
+        assert!(queue(&serde_json::json!({"messages": null})).unwrap().is_empty());
+        assert!(queue(&serde_json::json!({"messages": "later"})).is_err());
+        assert!(queue(&serde_json::json!({"messages": [{"messageId": {}}]})).is_err());
+        assert!(queue(&serde_json::json!([])).is_err());
+    }
+
+    #[test]
+    fn a_message_without_an_address_is_an_error() {
+        assert!(address(&MetaData::default()).is_err());
+        let m = MetaData { message_url: "/a/2".into(), ..Default::default() };
+        assert_eq!(address(&m).unwrap(), format!("{CONNECT}/a/2"));
     }
 
     #[test]
