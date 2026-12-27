@@ -207,9 +207,9 @@ impl Api for Mock {
     fn activities_save(&self, _: &str, names: Option<Vec<String>>) -> R<usize> {
         Ok(names.map(|n| n.len()).unwrap_or(0))
     }
-    fn activities_connect(&self, _: &str, created: &[u32]) -> R<HashMap<String, Option<u64>>> {
+    fn activities_connect(&self, _: &str, list: &[(u32, Option<u32>)]) -> R<HashMap<String, Option<u64>>> {
         // the first one is not in Connect, the others are
-        Ok(created.iter().enumerate().map(|(i, c)| (c.to_string(), if i == 0 { None } else { Some(1000 + i as u64) })).collect())
+        Ok(list.iter().enumerate().map(|(i, (c, _))| (c.to_string(), if i == 0 { None } else { Some(1000 + i as u64) })).collect())
     }
     fn activities_upload(&self, _: &str, names: &[String]) -> R<Vec<(String, String)>> {
         Ok(names.iter().map(|n| (n.clone(), "uploaded".to_string())).collect())

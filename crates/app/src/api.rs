@@ -59,7 +59,7 @@ pub trait Api: Send + Sync {
     fn activities_list(&self, id: &str) -> R<Vec<Activity>>;
     fn set_activity_folder(&self, folder: Option<String>, auto_save: bool) -> R<()>;
     fn activities_save(&self, id: &str, names: Option<Vec<String>>) -> R<usize>;
-    fn activities_connect(&self, id: &str, created: &[u32]) -> R<HashMap<String, Option<u64>>>;
+    fn activities_connect(&self, id: &str, list: &[(u32, Option<u32>)]) -> R<HashMap<String, Option<u64>>>;
     fn activities_upload(&self, id: &str, names: &[String]) -> R<Vec<(String, String)>>;
     fn activities_restore(&self, id: &str, names: &[String]) -> R<usize>;
     fn fit_save(&self, id: &str) -> R<(usize, usize)>;
@@ -197,8 +197,8 @@ impl Api for Real {
     fn activities_save(&self, id: &str, names: Option<Vec<String>>) -> R<usize> {
         self.0.activities_save(id, names)
     }
-    fn activities_connect(&self, id: &str, created: &[u32]) -> R<HashMap<String, Option<u64>>> {
-        self.0.activities_connect(id, created)
+    fn activities_connect(&self, id: &str, list: &[(u32, Option<u32>)]) -> R<HashMap<String, Option<u64>>> {
+        self.0.activities_connect(id, list)
     }
     fn activities_upload(&self, id: &str, names: &[String]) -> R<Vec<(String, String)>> {
         self.0.activities_upload(id, names)

@@ -386,8 +386,10 @@ impl Connect {
 }
 
 impl Connect {
-    /// Which of the device's activities Connect has, by FIT time_created:
-    /// Some(activity id) when it has it, None when it does not.
+    /// Which of the activities a watch recorded Connect has, by FIT
+    /// time_created: Some(activity id) when it has it, None when it does not.
+    /// `unit_id` is the watch that recorded them (fit::Summary::recorded_by),
+    /// as Connect does not find them under another watch they were copied to.
     pub fn activity_matches(&self, unit_id: &str, created: &[u32]) -> Result<std::collections::HashMap<u32, Option<u64>>> {
         let mut ids: Vec<u32> = created.to_vec();
         ids.sort();
@@ -404,10 +406,7 @@ impl Connect {
                 .send(q.as_bytes())
                 .map_err(|e| status_error(e, "activity matches"))?;
             let v: Value = Self::json(r, "activity matches")?;
-            for i in chunk {
-                let m = &v["matches"][i.to_string()];
-                out.insert(*i, m["match"]["activityId"].as_u64());
-            }
+            out.extend(chunk.iter().map(|i| (*i, matched(&v, *i))));
         }
         Ok(out)
     }
@@ -467,6 +466,13 @@ impl Connect {
             Err(e) => Err(status_error(e, "upload")),
         }
     }
+}
+
+/// The id of the activity Connect matched to a time_created, which it
+/// writes as a string ("10000000000").
+fn matched(v: &Value, created: u32) -> Option<u64> {
+    let id = &v["matches"][created.to_string()]["match"]["activityId"];
+    id.as_u64().or_else(|| id.as_str()?.parse().ok())
 }
 
 /// The member `name` of a JSON object, whatever its case: the upload
@@ -652,6 +658,12 @@ mod tests {
         assert_eq!(got.iter().map(|(t, u, s)| (t.as_str(), u.as_str(), *s)).collect::<Vec<_>>(), want);
         let v = serde_json::json!({"dataTypes": [{"dataTypeName": "FIT_TYPE_4", "uploadLocations": [{"url": "https://a.example/x", "requiresAuthentication": true}]}]});
         assert_eq!(locations(&v).len(), 1);
+    }
+
+    #[test]
+    fn reads_the_matches_as_connect_writes_them() {
+        let v = serde_json::json!({"matches": {"1000000001": {"match": {"activityId": "10000000000"}}, "1000000002": {"match": {"activityId": 7}}, "1000000003": {"isNew": true}}});
+        assert_eq!([1_000_000_001, 1_000_000_002, 1_000_000_003, 1_000_000_004].map(|i| matched(&v, i)), [Some(10_000_000_000), Some(7), None, None]);
     }
 
     #[test]

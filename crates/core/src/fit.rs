@@ -28,6 +28,10 @@ pub struct Summary {
     /// knows an activity of a device by this number.
     #[serde(default)]
     pub created: Option<u32>,
+    /// file_id serial_number: the unit id of the watch that recorded it,
+    /// which need not be the one the file is on now.
+    #[serde(default)]
+    pub recorded_by: Option<u32>,
 }
 
 pub fn sport_name(s: u8) -> String {
@@ -174,6 +178,8 @@ pub fn summary(data: &[u8]) -> Result<Summary> {
             let b = &data[off..off + size];
             match (d.global, num) {
                 (0, 0) => s.file_type = valid(b, d.big).map(|v| v as u8),
+                // uint32z: 0 is invalid as well
+                (0, 3) => s.recorded_by = valid(b, d.big).filter(|v| *v != 0).map(|v| v as u32),
                 (0, 4) => s.created = valid(b, d.big).map(|v| v as u32),
                 (18, 2) => s.start = valid(b, d.big).map(|v| v + GARMIN_EPOCH),
                 (18, 5) => s.sport = valid(b, d.big).map(|v| sport_name(v as u8)),
@@ -200,9 +206,11 @@ mod tests {
     /// A file with file_id (activity) and one session, little endian.
     fn sample() -> Vec<u8> {
         let mut r = Vec::new();
-        // definition, local 0, global 0 (file_id): field 0 type, 1 byte enum
-        r.extend([0x40, 0, 0, 0, 0, 1, 0, 1, 0]);
+        // definition, local 0, global 0 (file_id): type, serial_number, time_created
+        r.extend([0x40, 0, 0, 0, 0, 3, 0, 1, 0, 3, 4, 0x8c, 4, 4, 0x86]);
         r.extend([0x00, 4]);
+        r.extend(3_300_000_001u32.to_le_bytes());
+        r.extend(1_163_931_170u32.to_le_bytes());
         // definition, local 1, global 18 (session): start_time, sport, elapsed, distance, avg_hr
         r.extend([0x41, 0, 0, 18, 0, 5, 2, 4, 0x86, 5, 1, 0, 7, 4, 0x86, 9, 4, 0x86, 16, 1, 2]);
         r.push(0x01);
@@ -223,6 +231,7 @@ mod tests {
     fn reads_session() {
         let s = summary(&sample()).unwrap();
         assert_eq!(s.file_type, Some(4));
+        assert_eq!((s.recorded_by, s.created), (Some(3_300_000_001), Some(1_163_931_170)));
         assert_eq!(s.start, Some(1_163_931_173 + GARMIN_EPOCH));
         assert_eq!(s.sport.as_deref(), Some("Running"));
         assert_eq!(s.elapsed, Some(3600.5));

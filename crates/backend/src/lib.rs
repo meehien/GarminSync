@@ -1039,6 +1039,11 @@ impl Backend {
             .ok()
             .and_then(|d| std::fs::read(d.join("activity-cache.json")).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
+            .map(|mut c: HashMap<String, garminsync_core::fit::Summary>| {
+                // the entries of an older version do not have everything
+                c.retain(|k, _| k.starts_with("3:"));
+                c
+            })
             .unwrap_or_default()
     }
 
@@ -1052,7 +1057,7 @@ impl Backend {
                 continue;
             }
             let size = o.size.unwrap_or(0);
-            let key = format!("2:{}:{}", o.name, size);
+            let key = format!("3:{}:{}", o.name, size);
             let summary = match cache.get(&key) {
                 Some(s) => Some(s.clone()),
                 None => {
@@ -1079,7 +1084,7 @@ impl Backend {
                     continue;
                 }
                 let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                let key = format!("2:{name}:{size}");
+                let key = format!("3:{name}:{size}");
                 let summary = match cache.get(&key) {
                     Some(s) => Some(s.clone()),
                     None => {
@@ -1150,14 +1155,23 @@ impl Backend {
     }
 
     /// Which activities Connect already has, by FIT time_created: the
-    /// activity id, or None when Connect does not have it.
-    pub fn activities_connect(&self, id: &str, created: &[u32]) -> Result<HashMap<String, Option<u64>>, String> {
+    /// activity id, or None when Connect does not have it. `list` has the
+    /// time_created of each and the watch that recorded it; without one it
+    /// is the watch `id`.
+    pub fn activities_connect(&self, id: &str, list: &[(u32, Option<u32>)]) -> Result<HashMap<String, Option<u64>>, String> {
         let conn = connect(&self.lang())?;
         let dev = mtp::Device::open(id, false).map_err(err)?;
         let unit = read_xml(&dev, id)?.unit_id;
         drop(dev);
-        let m = conn.activity_matches(&unit, created).map_err(err)?;
-        Ok(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+        let mut by_watch: std::collections::BTreeMap<String, Vec<u32>> = Default::default();
+        for (created, by) in list {
+            by_watch.entry(by.map_or_else(|| unit.clone(), |b| b.to_string())).or_default().push(*created);
+        }
+        let mut out = HashMap::new();
+        for (watch, created) in by_watch {
+            out.extend(conn.activity_matches(&watch, &created).map_err(err)?.into_iter().map(|(k, v)| (k.to_string(), v)));
+        }
+        Ok(out)
     }
 
     /// Uploads activities from the watch to Garmin Connect, to the addresses

@@ -691,20 +691,20 @@ impl Ctl {
     }
 
     pub async fn load_connect_state(self: Rc<Self>) {
-        let list: Vec<(String, u32)> = {
+        let list: Vec<(String, (u32, Option<u32>))> = {
             let s = self.st.borrow();
             if s.account.is_none() || s.activities.is_none() {
                 return;
             }
-            s.on_watch().iter().filter_map(|a| a.summary.as_ref().and_then(|x| x.created).map(|c| (a.name.clone(), c))).collect()
+            s.on_watch().iter().filter_map(|a| a.summary.as_ref().and_then(|x| Some((a.name.clone(), (x.created?, x.recorded_by))))).collect()
         };
         if list.is_empty() {
             return;
         }
         let id = self.sel().unwrap_or_default();
-        let created: Vec<u32> = list.iter().map(|(_, c)| *c).collect();
-        match self.call(move |a| a.activities_connect(&id, &created)).await {
-            Ok(m) => self.st.borrow_mut().in_connect = list.into_iter().map(|(n, c)| (n, m.get(&c.to_string()).copied().flatten())).collect(),
+        let asked: Vec<(u32, Option<u32>)> = list.iter().map(|(_, c)| *c).collect();
+        match self.call(move |a| a.activities_connect(&id, &asked)).await {
+            Ok(m) => self.st.borrow_mut().in_connect = list.into_iter().map(|(n, (c, _))| (n, m.get(&c.to_string()).copied().flatten())).collect(),
             Err(e) => self.fail(&e, "Connect activities"),
         }
         self.render();

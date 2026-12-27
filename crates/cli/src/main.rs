@@ -547,16 +547,19 @@ fn run(cmd: Cmd) -> Result<()> {
             let mut kinds: Vec<&str> = places.iter().map(|p| p.0.as_str()).collect();
             kinds.dedup();
             println!("upload settings: {} places for {}", places.len(), kinds.join(" "));
-            let mut created = Vec::new();
+            let mut by_watch: std::collections::BTreeMap<String, Vec<u32>> = Default::default();
             for (_, o) in dev.walk("GARMIN/Activity")?.into_iter().filter(|(p, o)| !o.is_folder && p.to_ascii_lowercase().ends_with(".fit")) {
                 let mut b = Vec::new();
                 dev.read_to(&o.id, &mut b, &mut |_| {})?;
-                if let Some(c) = fit::summary(&b).ok().and_then(|s| s.created) {
-                    created.push(c);
+                if let Ok(fit::Summary { created: Some(c), recorded_by, .. }) = fit::summary(&b) {
+                    by_watch.entry(recorded_by.map_or_else(|| x.unit_id.clone(), |b| b.to_string())).or_default().push(c);
                 }
             }
-            let m = conn.activity_matches(&x.unit_id, &created)?;
-            println!("activities on the watch: {}, in Connect: {}", created.len(), m.values().filter(|v| v.is_some()).count());
+            for (watch, created) in &by_watch {
+                let m = conn.activity_matches(watch, created)?;
+                let whose = if *watch == x.unit_id { "this watch".to_string() } else { format!("watch ...{}", &watch[watch.len().saturating_sub(4)..]) };
+                println!("activities recorded by {whose}: {}, in Connect: {}", created.len(), m.values().filter(|v| v.is_some()).count());
+            }
         }
     }
     Ok(())
