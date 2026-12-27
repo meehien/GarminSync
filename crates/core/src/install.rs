@@ -357,7 +357,9 @@ pub fn update_apps(
             dev.replace_file(&t.path, &name, total, &mut &bytes[..], &mut |d| progress(Progress::Transfer { part, done: d, total }))?;
             written.push(format!("{}/{name}", t.path));
         }
-        conn.ack(m.message_id)?;
+        // The file is on the watch already: without the receipt Garmin only
+        // keeps the message, so this does not stop the other apps.
+        let _ = conn.ack(m.message_id);
         progress(Progress::Installed { part });
         done.push(app);
     }

@@ -642,12 +642,12 @@ fn already_there(v: &Value) -> Result<bool> {
     let mut dup = false;
     for m in fails.iter().flat_map(|f| member(f, "messages").as_array().into_iter().flatten()) {
         if !matches!(number(m, "code"), Ok(Some(202 | 408))) {
-            bail!("Connect did not take the file: {}", member(m, "content").as_str().unwrap_or("no reason given"));
+            return Err(Refused(member(m, "content").as_str().unwrap_or("no reason given").to_string()).into());
         }
         dup = true;
     }
     if !fails.is_empty() && !dup {
-        bail!("Connect did not take the file: no reason given");
+        return Err(Refused("no reason given".into()).into());
     }
     Ok(dup)
 }
@@ -658,6 +658,24 @@ fn processing(h: &ureq::http::HeaderMap) -> Option<(String, Duration)> {
     let at = h.get("location")?.to_str().ok().filter(|l| l.contains("activity-service"))?;
     let ms = h.get("location-in-milliseconds").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).filter(|ms| *ms > 0).unwrap_or(1000);
     Some((at.to_string(), Duration::from_millis(ms)))
+}
+
+/// Connect refused the file itself, so that another one may still go.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Connect did not take the file: {}", self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Whether an error of `upload` is about the one file: a refusal in the reply
+/// or a status Express counts as one (400, 406, 413 and 415).
+pub fn about_the_file(e: &anyhow::Error) -> bool {
+    e.is::<Refused>() || matches!(e.downcast_ref::<HttpStatus>(), Some(HttpStatus(400 | 406 | 413 | 415, _)))
 }
 
 /// An HTTP status from a Garmin service (401 means signing in again).
@@ -900,6 +918,10 @@ mod tests {
         assert!(already_there(&reply(serde_json::json!([{"code": "408", "content": "Duplicate"}]))).unwrap());
         let e = already_there(&reply(serde_json::json!([{"code": 202, "content": "Duplicate"}, {"code": 500, "content": "Broken file"}]))).unwrap_err();
         assert!(e.to_string().contains("Broken file"), "{e}");
+        assert!(about_the_file(&e));
+        for (status, file) in [(400, true), (413, true), (401, false), (412, false), (500, false)] {
+            assert_eq!(about_the_file(&HttpStatus(status, "upload".into()).into()), file, "{status}");
+        }
         assert!(already_there(&reply(serde_json::json!([]))).is_err());
     }
 

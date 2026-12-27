@@ -1199,16 +1199,31 @@ impl Backend {
         }
         let files = dev.walk("GARMIN/Activity").map_err(err)?;
         let mut out = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
         for (i, name) in names.iter().enumerate() {
             let Some((_, o)) = files.iter().find(|(_, o)| o.name.eq_ignore_ascii_case(name)) else { continue };
             let mut data = Vec::new();
             dev.read_to(&o.id, &mut data, &mut |_| {}).map_err(err)?;
             let mut took = false;
+            let mut why = None;
             for (url, signed) in &places {
-                took |= conn.upload(url, *signed, &data).map_err(err)?;
+                match conn.upload(url, *signed, &data) {
+                    Ok(t) => took |= t,
+                    Err(e) if connect::about_the_file(&e) => why = Some(err(e)),
+                    Err(e) => return Err(err(e)),
+                }
+            }
+            // A file Connect refuses does not keep the others.
+            if let Some(e) = why {
+                self.emit("upload", "error", name, 0, 0, &format!("error: {name}: {e}"));
+                refused.push(format!("{name}: {e}"));
+                continue;
             }
             self.emit("upload", "transfer", name, i as u64 + 1, names.len() as u64, "");
             out.push((name.clone(), if took { "uploaded" } else { "already in Connect" }.to_string()));
+        }
+        if let Some(first) = refused.first() {
+            return Err(format!("{} of {} not uploaded, {first}", refused.len(), refused.len() + out.len()));
         }
         Ok(out)
     }
