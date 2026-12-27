@@ -2,6 +2,18 @@
 
 The number is in `Cargo.toml` and everything else takes it from there. The middle number goes up with a new function and the last one with a fix. The tag of a version is `v` and its number.
 
+## 0.2.5 (2026-12-27)
+
+Every reply of Garmin's services and every file written for the apps and playlists compared with Garmin Express (#71):
+
+- Older map service: an entry of the watch without a file name can not make an update delete a folder; the map Garmin recommends is chosen as in Express; maps which have to be bought are not offered; a file without a download stops the install before the watch is changed.
+- One odd map in a reply does not hide the others, and a reply which can not be read is an error instead of "no maps".
+- Uploads: a file Connect refuses is listed with the reason and does not stop the others; a refused file does not show as already in Connect.
+- Updates of Connect IQ apps work when other messages wait in the queue of the watch.
+- Removing an app prepares the change before the file of the app is deleted, and changes which wait for a disconnect are kept.
+- A watch which was retired in the account is set active when it is registered.
+- Emoji in the name of a playlist are replaced as in Express.
+
 ## 0.2.4 (2026-12-27)
 
 - Activities which are in Garmin Connect show as in Connect and are not offered for upload, also the ones recorded by another watch and restored on this one (#70).
