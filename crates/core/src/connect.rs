@@ -635,7 +635,7 @@ fn already_there(v: &Value) -> Result<bool> {
 /// wait between two questions.
 fn processing(h: &ureq::http::HeaderMap) -> Option<(String, Duration)> {
     let at = h.get("location")?.to_str().ok().filter(|l| l.contains("activity-service"))?;
-    let ms = h.get("location-in-milliseconds").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(1000);
+    let ms = h.get("location-in-milliseconds").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).filter(|ms| *ms > 0).unwrap_or(1000);
     Some((at.to_string(), Duration::from_millis(ms)))
 }
 
@@ -811,6 +811,9 @@ mod tests {
         assert_eq!(processing(&h).unwrap().1, Duration::from_millis(1000));
         h.insert("location-in-milliseconds", "250".parse().unwrap());
         assert_eq!(processing(&h).unwrap().1, Duration::from_millis(250));
+        // No time to wait would ask without a pause.
+        h.insert("location-in-milliseconds", "0".parse().unwrap());
+        assert_eq!(processing(&h).unwrap().1, Duration::from_millis(1000));
         h.insert("location", "https://a.example/other".parse().unwrap());
         assert!(processing(&h).is_none());
     }
