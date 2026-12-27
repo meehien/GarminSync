@@ -175,6 +175,12 @@ pub fn full_unit_info(x: &DeviceXml) -> Result<Value> {
     }))
 }
 
+/// The map updates in a reply of GetPreloadedMapUpdates; null means none.
+fn offered(r: &Value) -> Result<Vec<MapUpdate>> {
+    let updates: Option<Vec<MapUpdate>> = serde_json::from_value(r["MapUpdates"].clone()).context("map updates")?;
+    Ok(updates.unwrap_or_default())
+}
+
 impl Service {
     /// The map updates of the watch with their download details.
     pub fn legacy_maps(&self, x: &DeviceXml) -> Result<Vec<LegacyMap>> {
@@ -185,7 +191,7 @@ impl Service {
             "clientInfo": { "localeCode": self.locale() },
         });
         let r: Value = self.post("/Rce/ProtobufApi/MapUpdateService/GetPreloadedMapUpdates", &body)?;
-        let updates: Vec<MapUpdate> = serde_json::from_value(r["MapUpdates"].clone()).unwrap_or_default();
+        let updates = offered(&r)?;
         let full = full_unit_info(x)?;
         let mut out = Vec::new();
         for update in updates {
@@ -552,6 +558,13 @@ mod tests {
     fn details_without_contents_or_hosts() {
         let d: Details = serde_json::from_value(json!({ "FilesToRemove": null, "AvailableContents": null, "ComputerInstallUrl": "https://h/m.xml", "DownloadHosts": null })).unwrap();
         assert!(d.available_contents.is_empty() && d.download_hosts.foreground_primary_host.is_empty());
+    }
+
+    #[test]
+    fn unreadable_map_updates_are_an_error() {
+        assert!(offered(&json!({ "MapUpdates": null })).unwrap().is_empty());
+        assert_eq!(offered(&json!({ "MapUpdates": [{ "PartNumber": "REC-A-1", "UpdateType": 5 }] })).unwrap().len(), 1);
+        assert!(offered(&json!({ "MapUpdates": [{ "PartNumber": "REC-A-1", "UpdateType": 5 }, { "PartNumber": "REC-B-1", "MajorVersion": "x" }] })).is_err());
     }
 
     #[test]
