@@ -548,7 +548,7 @@ fn run(cmd: Cmd) -> Result<()> {
             kinds.dedup();
             println!("upload settings: {} places for {}", places.len(), kinds.join(" "));
             let mut created = Vec::new();
-            for (_, o) in dev.walk("GARMIN/Activity")? {
+            for (_, o) in dev.walk("GARMIN/Activity")?.into_iter().filter(|(p, o)| !o.is_folder && p.to_ascii_lowercase().ends_with(".fit")) {
                 let mut b = Vec::new();
                 dev.read_to(&o.id, &mut b, &mut |_| {})?;
                 if let Some(c) = fit::summary(&b).ok().and_then(|s| s.created) {

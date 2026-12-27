@@ -2,6 +2,10 @@
 
 The number is in `Cargo.toml` and everything else takes it from there. The middle number goes up with a new function and the last one with a fix. The tag of a version is `v` and its number.
 
+## 0.2.3 (2026-12-27)
+
+- `GarminSync-cli connect-status` works on watches with a folder among the activities, as the fenix 9 has (#68).
+
 ## 0.2.2 (2026-12-27)
 
 - Activities can be uploaded to Garmin Connect: the upload stopped with "no place for activities" because the upload settings of the watch were not read correctly (#68).
