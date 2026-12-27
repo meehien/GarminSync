@@ -474,4 +474,38 @@ mod tests {
         // A built-in can not be uninstalled.
         assert!(change_request(&out, None, &[Change::Uninstall { uuid: u }]).is_err());
     }
+
+    #[test]
+    fn in_bin_has_the_bytes_express_writes() {
+        let native = [0xc0, 0xff, 0xee, 0x15, 0x60, 0x0d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+        // OUT.BIN fields 4 (disabled) and 9 (favorite) after the usual ones.
+        let flagged = |uuid: [u8; 16], kind: u8, file: &str, disabled: u8, favorite: Option<u8>| {
+            let mut e = entry(uuid, kind, "x ", file)[2..].to_vec();
+            e.extend([0x20, disabled]);
+            e.extend(favorite.iter().flat_map(|f| [0x48, *f]));
+            field(3, &e)
+        };
+        let mut list = vec![0x08, 0x01, 0x10, 0x1c];
+        list.extend(flagged(native, 2, "", 0, Some(1)));
+        list.extend(flagged(native, 1, "", 0, None));
+        list.extend(flagged([3; 16], 3, "FACE1", 1, None));
+        list.extend(flagged([9; 16], 7, "MUSIC1", 0, None));
+        list.extend(flagged([7; 16], 1, "APP1", 0, None));
+        let out = field(3, &field(2, &list));
+        // Each entry: UUID, kind, disabled, favorite, the last two also when 0.
+        let line = |uuid: [u8; 16], rest: [u8; 6]| [&[0x0a, 24, 0x0a, 16][..], &uuid[..], &rest[..]].concat();
+        let file = |lines: &[Vec<u8>]| {
+            let n = lines.len() as u8 * 26;
+            [&[0x1a, n + 2, 0x2a, n][..], &lines.concat()[..]].concat()
+        };
+        let app = line(native, [0x10, 1, 0x18, 0, 0x20, 0]);
+        let face = line([3; 16], [0x10, 3, 0x18, 1, 0x20, 0]);
+        let own = line([7; 16], [0x10, 1, 0x18, 0, 0x20, 0]);
+        // Hide the glance: it stays in the list, disabled, still a favorite.
+        let hide = change_request(&out, None, &[Change::Menu { uuid: hex::encode(native), kind: 2, in_menu: false }]).unwrap();
+        assert_eq!(hide, file(&[line(native, [0x10, 2, 0x18, 1, 0x20, 1]), app.clone(), face.clone(), own.clone()]));
+        // Remove the music provider: the list names every other entry.
+        let music = removal_request(&out, None, &[hex::encode([9u8; 16])]).unwrap();
+        assert_eq!(music, file(&[line(native, [0x10, 2, 0x18, 0, 0x20, 1]), app, face, own]));
+    }
 }

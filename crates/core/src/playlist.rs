@@ -61,4 +61,12 @@ mod tests {
     fn a_name_has_no_character_above_ffff() {
         assert_eq!(file_name("Caf\u{e9} \u{1f3c3}\u{1f3b5} mix"), "Caf\u{e9} \u{25a1}\u{25a1} mix.m3u8");
     }
+
+    #[test]
+    fn names_outside_ascii_are_utf8_without_bom() {
+        let t = vec!["Music/Bj\u{f6}rk/\u{65e5}\u{672c}/01 \u{e9}t\u{e9}.mp3".to_string()];
+        let b = m3u8(&t);
+        assert_eq!(b, b"Music\\Bj\xc3\xb6rk\\\xe6\x97\xa5\xe6\x9c\xac\\01 \xc3\xa9t\xc3\xa9.mp3\r\n");
+        assert_eq!(tracks(&b), t);
+    }
 }
