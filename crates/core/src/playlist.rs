@@ -27,9 +27,18 @@ pub fn tracks(file: &[u8]) -> Vec<String> {
 }
 
 /// A file name for a playlist called `name`: characters Windows does not
-/// allow in file names become "_".
+/// allow in file names become "_", and characters above U+FFFF (emoji) become
+/// U+25A1, as Express names every file it writes over MTP.
 pub fn file_name(name: &str) -> String {
-    let clean: String = name.trim().chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect();
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '\u{10000}'.. => '\u{25a1}',
+            c if "<>:\"/\\|?*".contains(c) || c.is_control() => '_',
+            c => c,
+        })
+        .collect();
     format!("{}.m3u8", if clean.is_empty() { "Playlist".to_string() } else { clean })
 }
 
@@ -46,5 +55,10 @@ mod tests {
         assert_eq!(tracks("\u{feff}#EXTM3U\r\n#EXTINF:1,a\r\n\\Music\\a.mp3\n".as_bytes()), ["Music/a.mp3"]);
         assert_eq!(file_name(" Run: fast/slow "), "Run_ fast_slow.m3u8");
         assert_eq!(file_name("  "), "Playlist.m3u8");
+    }
+
+    #[test]
+    fn a_name_has_no_character_above_ffff() {
+        assert_eq!(file_name("Caf\u{e9} \u{1f3c3}\u{1f3b5} mix"), "Caf\u{e9} \u{25a1}\u{25a1} mix.m3u8");
     }
 }
