@@ -38,6 +38,16 @@ pub struct UnitInfo {
     pub xml_repair: String,
     #[serde(deserialize_with = "nd")]
     pub device_model: String,
+    /// What the services want done differently for this watch, by name.
+    pub application_behaviors: Value,
+}
+
+impl UnitInfo {
+    /// Whether GetPreloadedMapUpdates wants the whole GarminDevice.xml.
+    fn maps_want_xml(&self) -> bool {
+        let b = &self.application_behaviors["GetPreloadedMapUpdatesIncludeFullXML"];
+        b.as_bool().unwrap_or_else(|| b.as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("true")))
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -595,7 +605,7 @@ impl Check {
                 Err(e) => map_error = Some(format!("{e:#}")),
             }
         } else if has_maps && Self::legacy_maps(&info.map_update_type, &xml) {
-            match svc.legacy_maps(&xml) {
+            match svc.legacy_maps(&xml, info.maps_want_xml()) {
                 Ok(l) => legacy = l,
                 Err(e) => map_error = Some(format!("{e:#}")),
             }
@@ -907,6 +917,15 @@ mod tests {
     fn a_map_without_release_or_hosts_does_not_fail_the_others() {
         let r: MapsReply = serde_json::from_value(json!({ "maps": [{ "displayName": "A", "release": null, "downloadHosts": null }, { "displayName": "B" }] })).unwrap();
         assert_eq!(r.maps.len(), 2);
+    }
+
+    #[test]
+    fn unit_info_says_whether_maps_want_the_xml() {
+        let want = |b: Value| serde_json::from_value::<UnitInfo>(json!({ "mapUpdateType": "LegacyRmu", "applicationBehaviors": b })).unwrap().maps_want_xml();
+        assert!(want(json!({ "GetPreloadedMapUpdatesIncludeFullXML": "True" })));
+        assert!(want(json!({ "GetPreloadedMapUpdatesIncludeFullXML": true })));
+        assert!(!want(json!({ "GetPreloadedMapUpdatesIncludeFullXML": "false" })));
+        assert!(!want(json!({})) && !want(Value::Null));
     }
 
     #[test]

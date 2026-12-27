@@ -181,15 +181,24 @@ fn offered(r: &Value) -> Result<Vec<MapUpdate>> {
     Ok(updates.unwrap_or_default())
 }
 
+fn preloaded_request(x: &DeviceXml, locale: &str, with_xml: bool) -> Result<Value> {
+    let unit_id: i64 = x.unit_id.trim().parse().context("unit id")?;
+    let mut body = json!({
+        "basicUnitInfo": { "unitId": unit_id, "firstFix": x.first_fix },
+        "isUserInteractive": true,
+        "clientInfo": { "localeCode": locale },
+    });
+    if with_xml {
+        body["deviceXml"] = json!(x.raw);
+    }
+    Ok(body)
+}
+
 impl Service {
     /// The map updates of the watch with their download details.
-    pub fn legacy_maps(&self, x: &DeviceXml) -> Result<Vec<LegacyMap>> {
-        let unit_id: i64 = x.unit_id.trim().parse().context("unit id")?;
-        let body = json!({
-            "basicUnitInfo": { "unitId": unit_id, "firstFix": x.first_fix },
-            "isUserInteractive": true,
-            "clientInfo": { "localeCode": self.locale() },
-        });
+    /// `with_xml` sends GarminDevice.xml along (UnitInfo::maps_want_xml).
+    pub fn legacy_maps(&self, x: &DeviceXml, with_xml: bool) -> Result<Vec<LegacyMap>> {
+        let body = preloaded_request(x, self.locale(), with_xml)?;
         let r: Value = self.post("/Rce/ProtobufApi/MapUpdateService/GetPreloadedMapUpdates", &body)?;
         let updates = offered(&r)?;
         let full = full_unit_info(x)?;
@@ -565,6 +574,13 @@ mod tests {
         assert!(offered(&json!({ "MapUpdates": null })).unwrap().is_empty());
         assert_eq!(offered(&json!({ "MapUpdates": [{ "PartNumber": "REC-A-1", "UpdateType": 5 }] })).unwrap().len(), 1);
         assert!(offered(&json!({ "MapUpdates": [{ "PartNumber": "REC-A-1", "UpdateType": 5 }, { "PartNumber": "REC-B-1", "MajorVersion": "x" }] })).is_err());
+    }
+
+    #[test]
+    fn the_xml_goes_along_when_asked_for() {
+        let x = xml();
+        assert!(preloaded_request(&x, "en-GB", false).unwrap().get("deviceXml").is_none());
+        assert_eq!(preloaded_request(&x, "en-GB", true).unwrap()["deviceXml"], x.raw.as_str());
     }
 
     #[test]
