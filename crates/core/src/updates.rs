@@ -248,6 +248,18 @@ struct MapsReply {
     directories_to_remove: Vec<CleanupRule>,
 }
 
+impl MapsReply {
+    /// The maps, each with the cleanup rules of the reply. A file to remove
+    /// without a name is left out: its path would be the storage itself.
+    fn into_maps(mut self) -> Vec<UniversalMap> {
+        for m in &mut self.maps {
+            m.files_to_remove.retain(|f| !f.file_name.trim_matches(['/', '\\', ' ']).is_empty());
+            m.file_cleanup_rules.extend(self.directories_to_remove.iter().cloned());
+        }
+        self.maps
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Activation {
@@ -450,11 +462,7 @@ impl Service {
     pub fn maps(&self, x: &DeviceXml, reinstall: bool) -> Result<Vec<UniversalMap>> {
         let path = if reinstall { "/api/maps/universal/reinstall" } else { "/api/maps/universal/update" };
         let body = json!({ "garminDeviceXml": x.raw, "options": { "groupingMode": 2, "extractionMode": 2 } });
-        let mut r: MapsReply = self.post(path, &body)?;
-        for m in &mut r.maps {
-            m.file_cleanup_rules.extend(r.directories_to_remove.iter().cloned());
-        }
-        Ok(r.maps)
+        Ok(self.post::<MapsReply>(path, &body)?.into_maps())
     }
 
     /// Activates maps for this watch and returns their unlock files.
@@ -926,6 +934,16 @@ mod tests {
         assert!(want(json!({ "GetPreloadedMapUpdatesIncludeFullXML": true })));
         assert!(!want(json!({ "GetPreloadedMapUpdatesIncludeFullXML": "false" })));
         assert!(!want(json!({})) && !want(Value::Null));
+    }
+
+    #[test]
+    fn files_to_remove_without_a_name_are_left_out() {
+        let r: MapsReply = serde_json::from_value(json!({ "maps": [{ "filesToRemove": [{ "fileName": null, "partNumber": "006-A" }, { "fileName": "/" }, { "fileName": "Garmin/a.img" }] }],
+            "directoriesToRemove": [{ "path": "Garmin", "fileMatch": "*.tmp" }] }))
+        .unwrap();
+        let m = r.into_maps();
+        assert_eq!(m[0].files_to_remove.iter().map(|f| f.file_name.as_str()).collect::<Vec<_>>(), ["Garmin/a.img"]);
+        assert_eq!(m[0].file_cleanup_rules.len(), 1);
     }
 
     #[test]

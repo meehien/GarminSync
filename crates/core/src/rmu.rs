@@ -371,19 +371,20 @@ impl LegacyMap {
                 remove.push(p);
             }
         };
+        // Where the watch has a part. An entry without a folder or a file name
+        // names no file, and its path would be the folder (or the storage).
+        let file_of = |p: &crate::device_xml::Part| (!p.path.is_empty() && !p.file_name.is_empty()).then(|| join(&p.path, &p.file_name));
         for f in &self.details.files_to_remove {
             if f.is_file_name {
                 remove_names.push(f.identifier.clone());
             } else {
-                for p in x.parts.iter().filter(|p| p.part_number == f.identifier) {
-                    push(join(&p.path, &p.file_name));
-                }
+                x.parts.iter().filter(|p| p.part_number == f.identifier).filter_map(file_of).for_each(&mut push);
             }
         }
         push(map_path);
         for a in &additions {
-            if let Some(p) = x.parts.iter().find(|p| p.part_number == a.part_number) {
-                push(join(&p.path, &p.file_name));
+            if let Some(p) = x.parts.iter().filter(|p| p.part_number == a.part_number).find_map(file_of) {
+                push(p);
             }
             push(a.path.clone());
         }
@@ -581,6 +582,16 @@ mod tests {
         let x = xml();
         assert!(preloaded_request(&x, "en-GB", false).unwrap().get("deviceXml").is_none());
         assert_eq!(preloaded_request(&x, "en-GB", true).unwrap()["deviceXml"], x.raw.as_str());
+    }
+
+    #[test]
+    fn parts_without_a_file_name_delete_nothing() {
+        let raw = xml().raw.replace("<FileName>gmaprda.img</FileName>", "").replace("<FileName>gmapdem.img</FileName>", "");
+        let x = DeviceXml::parse(&raw).unwrap();
+        let mut c = content("006-D7672-14", "PreProgrammedMaps", "rmu/a.img", 1);
+        c["AdditionalContent"] = json!([content("006-D4713-09", "TopoActiveDEM", "a/b.img", 1)]);
+        let m = map(json!({ "PartNumber": "REC-A-1" }), json!({ "FilesToRemove": [{ "Identifier": "006-D7726-02", "IsFileName": false }], "AvailableContents": [c] }));
+        assert_eq!(m.plan(&x).unwrap().remove, ["Garmin/a.img", "Garmin/gmapdem.img"]);
     }
 
     #[test]
