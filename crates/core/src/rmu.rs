@@ -221,7 +221,7 @@ impl Service {
             let details: Details = self
                 .post("/Rce/ProtobufApi/MapUpdateService/GetDownloadDetails", &body)
                 .with_context(|| format!("download details of {}", update.display_name))?;
-            out.push(LegacyMap { update, details });
+            out.push(LegacyMap::new(update, details, x));
         }
         Ok(out)
     }
@@ -269,6 +269,14 @@ fn fits(name: &str, base: &str, ext: &str) -> bool {
 }
 
 impl LegacyMap {
+    /// The service may call a map a reinstall which the watch does not list
+    /// (any more); Express then offers it as an update.
+    fn new(update: MapUpdate, details: Details, x: &DeviceXml) -> LegacyMap {
+        let mut m = LegacyMap { update, details };
+        m.update.is_reinstall &= m.contents().iter().any(|c| x.part(&c.part_number).is_some());
+        m
+    }
+
     /// The key of its offer.
     pub fn key(&self) -> String {
         format!("rmu:{}", self.update.part_number)
@@ -648,6 +656,17 @@ mod tests {
         // One without any file is left out, as Express does.
         c["AdditionalContent"] = json!([{ "PartNumber": "006-DEM", "ContentType": "TopoActiveDEM", "Urls": null }]);
         assert!(map(json!({}), json!({ "AvailableContents": [c] })).plan(&xml()).unwrap().additions.is_empty());
+    }
+
+    #[test]
+    fn a_reinstall_is_of_a_map_on_the_watch() {
+        let new = |pn: &str| {
+            let u = serde_json::from_value(json!({ "PartNumber": "REC-A-1", "IsReinstall": true })).unwrap();
+            let d = serde_json::from_value(json!({ "AvailableContents": [content(pn, "PreProgrammedMaps", "a/m.img", 1)] })).unwrap();
+            LegacyMap::new(u, d, &xml()).update.is_reinstall
+        };
+        assert!(new("006-D7672-13"));
+        assert!(!new("006-D7672-99"));
     }
 
     #[test]
