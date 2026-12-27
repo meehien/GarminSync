@@ -111,6 +111,7 @@ impl SoftwareUpdate {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UniversalMap {
+    #[serde(deserialize_with = "nd")]
     pub release: Release,
     #[serde(deserialize_with = "nd")]
     pub display_name: String,
@@ -128,6 +129,7 @@ pub struct UniversalMap {
     pub is_reinstall: bool,
     /// False for maps the watch needs (base map, golf courses).
     pub can_uninstall: bool,
+    #[serde(deserialize_with = "nd")]
     pub download_hosts: Hosts,
     /// 0 not installed, 1 installed, 2 partly installed, 3 newer on the watch.
     pub installation_state: u8,
@@ -899,6 +901,12 @@ mod tests {
         assert!(!matches("gmap*.img", "gmap.gma"));
         assert!(matches("a.sid", "A.SID"));
         assert!(!matches("ab*ba", "aba"));
+    }
+
+    #[test]
+    fn a_map_without_release_or_hosts_does_not_fail_the_others() {
+        let r: MapsReply = serde_json::from_value(json!({ "maps": [{ "displayName": "A", "release": null, "downloadHosts": null }, { "displayName": "B" }] })).unwrap();
+        assert_eq!(r.maps.len(), 2);
     }
 
     #[test]

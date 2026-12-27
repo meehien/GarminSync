@@ -108,6 +108,8 @@ pub struct Details {
     pub files_to_remove: Vec<FileToRemove>,
     #[serde(deserialize_with = "nd")]
     pub available_contents: Vec<Content>,
+    /// null when the update has nothing for the watch itself.
+    #[serde(deserialize_with = "nd")]
     pub download_hosts: Hosts,
 }
 
@@ -544,6 +546,12 @@ mod tests {
         let u = m.update_info();
         assert_eq!(u["updateType"], 0);
         assert_eq!(u["eulaUrl"], "https://download.garmin.com/rmu_eulas/osm_english.txt");
+    }
+
+    #[test]
+    fn details_without_contents_or_hosts() {
+        let d: Details = serde_json::from_value(json!({ "FilesToRemove": null, "AvailableContents": null, "ComputerInstallUrl": "https://h/m.xml", "DownloadHosts": null })).unwrap();
+        assert!(d.available_contents.is_empty() && d.download_hosts.foreground_primary_host.is_empty());
     }
 
     #[test]
