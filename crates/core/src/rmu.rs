@@ -142,6 +142,19 @@ impl Content {
         self.urls.iter().find(|u| u.kind == 1).and_then(|u| u.url.rsplit('/').next())
     }
 
+    /// This content and the smaller regions it can be replaced with. Express
+    /// leaves out a content with neither a file nor a download manifest, and
+    /// one whose two sizes differ.
+    fn with_smaller<'a>(&'a self, out: &mut Vec<&'a Content>) {
+        let url = |kind| self.urls.iter().find(|u| u.kind == kind);
+        match (url(1), url(2)) {
+            (None, None) => return,
+            (Some(f), Some(m)) if f.size != m.size => return,
+            _ => out.push(self),
+        }
+        self.smaller_content_options.iter().for_each(|c| c.with_smaller(out));
+    }
+
     pub fn preview_url(&self) -> Option<&str> {
         self.urls.iter().find(|u| u.kind == 4).map(|u| u.url.as_str())
     }
@@ -261,10 +274,17 @@ impl LegacyMap {
         format!("rmu:{}", self.update.part_number)
     }
 
+    /// The contents to choose from, each followed by its smaller regions.
+    fn contents(&self) -> Vec<&Content> {
+        let mut out = Vec::new();
+        self.details.available_contents.iter().for_each(|c| c.with_smaller(&mut out));
+        out
+    }
+
     /// The content Express installs: the recommended one, else the first.
     pub fn main(&self) -> Option<&Content> {
-        let c = &self.details.available_contents;
-        c.iter().find(|c| c.is_recommended).or(c.first())
+        let c = self.contents();
+        c.iter().find(|c| c.is_recommended).or(c.first()).copied()
     }
 
     /// The additions in Express's order: the content's own, then for each
@@ -592,6 +612,25 @@ mod tests {
         c["AdditionalContent"] = json!([content("006-D4713-09", "TopoActiveDEM", "a/b.img", 1)]);
         let m = map(json!({ "PartNumber": "REC-A-1" }), json!({ "FilesToRemove": [{ "Identifier": "006-D7726-02", "IsFileName": false }], "AvailableContents": [c] }));
         assert_eq!(m.plan(&x).unwrap().remove, ["Garmin/a.img", "Garmin/gmapdem.img"]);
+    }
+
+    #[test]
+    fn the_recommended_content_may_be_a_smaller_region() {
+        let mut big = content("006-BIG", "PreProgrammedMaps", "a/big.img", 9);
+        let mut small = content("006-SMALL", "PreProgrammedMaps", "a/small.img", 1);
+        small["IsRecommended"] = json!(true);
+        big["SmallerContentOptions"] = json!([small]);
+        let m = map(json!({}), json!({ "AvailableContents": [big] }));
+        assert_eq!(m.main().unwrap().part_number, "006-SMALL");
+    }
+
+    #[test]
+    fn contents_without_a_file_are_not_chosen() {
+        let none = json!({ "PartNumber": "006-NONE", "IsRecommended": true, "Urls": [{ "Type": 4, "Url": "https://d/p.png" }] });
+        let m = map(json!({}), json!({ "AvailableContents": [none, content("006-FILE", "PreProgrammedMaps", "a/f.img", 1)] }));
+        assert_eq!(m.main().unwrap().part_number, "006-FILE");
+        let m = map(json!({}), json!({ "AvailableContents": [none] }));
+        assert!(m.main().is_none());
     }
 
     #[test]
