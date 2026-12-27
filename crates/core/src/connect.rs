@@ -438,12 +438,7 @@ impl Connect {
             Ok(r) => {
                 let taken_in = (r.status() == 202).then(|| processing(r.headers())).flatten();
                 let v: Value = Self::json(r, "upload").unwrap_or_default();
-                let fails = v["detailedImportResult"]["failures"].as_array().cloned().unwrap_or_default();
-                // Express treats failure codes 202 and 408 as "already there".
-                let dup = fails.iter().flat_map(|f| f["messages"].as_array().cloned().unwrap_or_default()).any(|m| matches!(m["code"].as_i64(), Some(202 | 408)));
-                if !fails.is_empty() && !dup {
-                    bail!("Connect did not take the file: {}", fails[0]["messages"][0]["content"].as_str().unwrap_or("no reason given"));
-                }
+                let dup = already_there(&v)?;
                 if let (false, Some((at, wait))) = (dup, taken_in) {
                     self.wait_until_processed(&at, wait);
                 }
@@ -597,6 +592,24 @@ fn locations(v: &Value) -> Vec<(String, String, bool)> {
         }
     }
     out
+}
+
+/// Whether the reply to an upload says that Connect already had the file
+/// (failure codes 202 and 408). Any other failure is an error, also next to
+/// one of these.
+fn already_there(v: &Value) -> Result<bool> {
+    let fails = member(member(v, "detailedImportResult"), "failures").as_array().map_or(&[][..], |f| f);
+    let mut dup = false;
+    for m in fails.iter().flat_map(|f| member(f, "messages").as_array().into_iter().flatten()) {
+        if !matches!(number(m, "code"), Ok(Some(202 | 408))) {
+            bail!("Connect did not take the file: {}", member(m, "content").as_str().unwrap_or("no reason given"));
+        }
+        dup = true;
+    }
+    if !fails.is_empty() && !dup {
+        bail!("Connect did not take the file: no reason given");
+    }
+    Ok(dup)
 }
 
 /// Where Connect says how far an activity it accepted is, and how long to
@@ -833,6 +846,18 @@ mod tests {
         assert!(all_queued(&serde_json::json!([{"appId": "a", "status": 200}, {"AppId": "b", "Status": "200"}])).is_ok());
         assert!(all_queued(&serde_json::json!([{"appId": "a", "status": 200}, {"appId": "b", "status": 404}])).is_err());
         assert!(all_queued(&serde_json::json!([{"appId": "a"}])).is_err());
+    }
+
+    #[test]
+    fn only_a_duplicate_is_already_there() {
+        let reply = |m: Value| serde_json::json!({"detailedImportResult": {"successes": [], "failures": [{"messages": m}]}});
+        assert!(!already_there(&Value::Null).unwrap());
+        assert!(!already_there(&serde_json::json!({"detailedImportResult": {"failures": []}})).unwrap());
+        assert!(already_there(&reply(serde_json::json!([{"code": 202, "content": "Duplicate"}]))).unwrap());
+        assert!(already_there(&reply(serde_json::json!([{"code": "408", "content": "Duplicate"}]))).unwrap());
+        let e = already_there(&reply(serde_json::json!([{"code": 202, "content": "Duplicate"}, {"code": 500, "content": "Broken file"}]))).unwrap_err();
+        assert!(e.to_string().contains("Broken file"), "{e}");
+        assert!(already_there(&reply(serde_json::json!([]))).is_err());
     }
 
     #[test]
