@@ -859,7 +859,7 @@ impl Backend {
             garminsync_core::install::remove_apps(&dev, &x, &uninstall).map_err(err)?;
         }
         let out = dev.read_path("GARMIN/Apps/OUT.BIN").map_err(err)?;
-        let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
+        let pending = garminsync_core::install::pending_list(&dev).map_err(err)?;
         let req = garminsync_core::installed::change_request(&out, pending.as_deref(), changes).map_err(err)?;
         dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {}).map(|_| ()).map_err(err)
     }

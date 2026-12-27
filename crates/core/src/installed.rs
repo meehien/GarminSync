@@ -193,6 +193,15 @@ fn encode_int(field: u64, v: u64, out: &mut Vec<u8>) {
 /// One entry of the keep list: (uuid, kind, flag 3, flag 4).
 type Keep = (Vec<u8>, u64, u64, u64);
 
+/// Whether an IN.BIN has a list of apps. An empty file or a message without
+/// one asks for nothing: Express then starts from OUT.BIN.
+fn has_list(in_bin: &[u8]) -> Result<bool> {
+    Ok(match bytes_of(&fields(in_bin)?, 3) {
+        Some(l1) => bytes_of(&fields(l1)?, 5).is_some(),
+        None => false,
+    })
+}
+
 /// The entries of an IN.BIN, to add to a removal that is still pending.
 fn keep_list_of_in(in_bin: &[u8]) -> Result<Vec<Keep>> {
     let top = fields(in_bin)?;
@@ -241,8 +250,8 @@ pub enum Change {
 /// which then is the starting point so that earlier changes stay.
 pub fn change_request(out_bin: &[u8], pending: Option<&[u8]>, changes: &[Change]) -> Result<Vec<u8>> {
     let base = match pending {
-        Some(p) => keep_list_of_in(p)?,
-        None => keep_list_of_out(out_bin)?,
+        Some(p) if has_list(p)? => keep_list_of_in(p)?,
+        _ => keep_list_of_out(out_bin)?,
     };
     let ciq: Vec<String> = entries(out_bin)?.into_iter().filter(|e| e.ciq).map(|e| e.uuid).collect();
     for c in changes {
@@ -336,6 +345,9 @@ pub fn removal_request(out_bin: &[u8], pending: Option<&[u8]>, remove: &[String]
 /// the Connect IQ apps it removes, and (uuid, kind, in_menu) for the
 /// entries whose place in the menus it changes.
 pub fn pending_changes(out_bin: &[u8], in_bin: &[u8]) -> Result<(Vec<String>, Vec<(String, u64, bool)>)> {
+    if !has_list(in_bin)? {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let keep = keep_list_of_in(in_bin)?;
     let mut removed = Vec::new();
     let mut menu = Vec::new();
@@ -507,5 +519,21 @@ mod tests {
         // Remove the music provider: the list names every other entry.
         let music = removal_request(&out, None, &[hex::encode([9u8; 16])]).unwrap();
         assert_eq!(music, file(&[line(native, [0x10, 2, 0x18, 0, 0x20, 1]), app, face, own]));
+    }
+
+    #[test]
+    fn an_in_bin_without_a_list_is_no_pending_change() {
+        let mut list = entry([3; 16], 3, "Face ", "FACE1");
+        list.extend(entry([7; 16], 1, "WhatsApp ", "GBHN1507"));
+        let out = field(3, &field(2, &list));
+        let remove = [hex::encode([3u8; 16])];
+        let fresh = removal_request(&out, None, &remove).unwrap();
+        // An empty file, and one whose message has no list in it.
+        for pending in [vec![], field(3, &[])] {
+            assert_eq!(removal_request(&out, Some(&pending), &remove).unwrap(), fresh);
+            assert_eq!(pending_changes(&out, &pending).unwrap(), (vec![], vec![]));
+        }
+        // A file cut short is an error, not a list to start from.
+        assert!(removal_request(&out, Some(&fresh[..fresh.len() - 1]), &remove).is_err());
     }
 }

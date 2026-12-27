@@ -400,6 +400,16 @@ pub fn removed_apps(dev: &Device, xml: &crate::device_xml::DeviceXml, out_bin: &
         .collect())
 }
 
+/// The changes that wait for the watch to be disconnected (IN.BIN), None when
+/// there are none. A file that is there and cannot be read is an error, as
+/// writing a new one would drop what it asks for.
+pub fn pending_list(dev: &Device) -> Result<Option<Vec<u8>>> {
+    let Some(o) = dev.find("GARMIN/Apps/IN.BIN")? else { return Ok(None) };
+    let mut v = Vec::new();
+    dev.read_to(&o.id, &mut v, &mut |_| {})?;
+    Ok(Some(v))
+}
+
 /// Removes Connect IQ apps the way Express does it: the program file of each
 /// is deleted first, then the request (IN.BIN without them) is written for
 /// the watch to apply when it is disconnected. The watch keeps an app whose
@@ -412,6 +422,9 @@ pub fn remove_apps(dev: &Device, xml: &crate::device_xml::DeviceXml, uuids: &[St
     use crate::installed;
     let out = dev.read_path("GARMIN/Apps/OUT.BIN")?;
     let all = installed::parse(&out)?;
+    // Made first: a list that cannot be read or changed must not leave the
+    // apps without their files.
+    let req = installed::removal_request(&out, pending_list(dev)?.as_deref(), uuids)?;
     let dirs = app_dirs(xml);
     let mut gone = Vec::new();
     for u in uuids {
@@ -427,8 +440,6 @@ pub fn remove_apps(dev: &Device, xml: &crate::device_xml::DeviceXml, uuids: &[St
             }
         }
     }
-    let pending = dev.read_path("GARMIN/Apps/IN.BIN").ok();
-    let req = installed::removal_request(&out, pending.as_deref(), uuids)?;
     dev.replace_file("GARMIN/Apps", "IN.BIN", req.len() as u64, &mut &req[..], &mut |_| {})?;
     Ok(gone)
 }
