@@ -265,6 +265,13 @@ impl Connect {
         serde_json::from_slice(&b).with_context(|| format!("{what}: reply"))
     }
 
+    /// The reply of a service that can answer without one.
+    fn optional_json(mut r: ureq::http::Response<ureq::Body>, what: &str) -> Result<Value> {
+        let kind = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let b = r.body_mut().with_config().limit(32 << 20).read_to_vec().with_context(|| format!("{what}: reply"))?;
+        optional_reply(&kind, &b).with_context(|| format!("{what}: reply"))
+    }
+
     /// Trades a service ticket from the sign-in page for a Connect token.
     pub fn sign_in(keys: &GarminKeys, ticket: &str, service: &str, locale: &str) -> Result<Auth> {
         if !keys.has_oauth() {
@@ -437,7 +444,7 @@ impl Connect {
         match r {
             Ok(r) => {
                 let taken_in = (r.status() == 202).then(|| processing(r.headers())).flatten();
-                let v: Value = Self::json(r, "upload").unwrap_or_default();
+                let v = Self::optional_json(r, "upload")?;
                 let dup = already_there(&v)?;
                 if let (false, Some((at, wait))) = (dup, taken_in) {
                     self.wait_until_processed(&at, wait);
@@ -592,6 +599,18 @@ fn locations(v: &Value) -> Vec<(String, String, bool)> {
         }
     }
     out
+}
+
+/// A reply as JSON; null when it is empty or something else than JSON. JSON
+/// that cannot be read is an error, as it can hold a refusal.
+fn optional_reply(content_type: &str, body: &[u8]) -> Result<Value> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(Value::Null);
+    }
+    match serde_json::from_slice(body) {
+        Err(e) if content_type.to_ascii_lowercase().contains("json") => Err(e.into()),
+        r => Ok(r.unwrap_or_default()),
+    }
 }
 
 /// Whether the reply to an upload says that Connect already had the file
@@ -858,6 +877,14 @@ mod tests {
         let e = already_there(&reply(serde_json::json!([{"code": 202, "content": "Duplicate"}, {"code": 500, "content": "Broken file"}]))).unwrap_err();
         assert!(e.to_string().contains("Broken file"), "{e}");
         assert!(already_there(&reply(serde_json::json!([]))).is_err());
+    }
+
+    #[test]
+    fn a_broken_reply_is_not_an_empty_one() {
+        assert!(optional_reply("application/json", b"").unwrap().is_null());
+        assert!(optional_reply("text/plain", b"OK").unwrap().is_null());
+        assert_eq!(optional_reply("application/json;charset=UTF-8", b"{\"a\": 1}").unwrap()["a"], 1);
+        assert!(optional_reply("application/json;charset=UTF-8", b"{\"detailedImportResult\": {\"fail").is_err());
     }
 
     #[test]
