@@ -20,14 +20,14 @@ use garminsync_backend::Progress;
 pub const VIEWS: &[&str] = &[
     "overview", "updates", "install-one", "register", "updates-more", "apps-hidden", "apps", "music", "playlists", "playlist-new",
     "maps", "dialog", "map-info", "activities", "fit-save", "delete-activities", "restore-all", "backup", "settings", "garmin-mode",
-    "forget", "progress", "error", "missing-file", "no-watch", "clear-downloads",
+    "forget", "progress", "error", "missing-file", "no-watch", "clear-downloads", "error-dismissed",
 ];
 
 /// What the mock does for a view, set before the window starts.
 pub fn prepare(m: &Mock, view: &str) {
     let mut f = m.flags.lock().unwrap();
     f.garmin_mode = (view == "garmin-mode") as usize;
-    f.fail = view == "error";
+    f.fail = matches!(view, "error" | "error-dismissed");
     f.hang = view == "progress";
     f.no_watch = view == "no-watch";
 }
@@ -292,6 +292,24 @@ async fn steps(c: &Rc<Ctl>, m: &Arc<Mock>, view: &str) -> Result<(), String> {
             c.settled().await;
             want(blocks(c).iter().any(|b| b.kind == Kind::Error), "no error box")?;
             // The error is also a line of its own in the output, in red, to copy from.
+            want(c.ui.upgrade().unwrap().get_out_lines().iter().any(|l| l.err), "no red line in the output")
+        }
+        "error-dismissed" => {
+            // The x of the error box takes it away, on the tab and in Settings; its line stays in the output.
+            tab(c, "updates").await;
+            press(c, "Install all").await?;
+            let _ = dialog(c).await;
+            answer(c, true).await;
+            c.settled().await;
+            c.ui.upgrade().unwrap().invoke_toggle_settings();
+            c.settled().await;
+            want(blocks(c).first().is_some_and(|b| b.kind == Kind::Error), "no error box above the settings")?;
+            c.ui.upgrade().expect("window").global::<Act>().invoke_button("error".into(), "".into(), "dismiss".into());
+            flush().await;
+            want(blocks(c).iter().all(|b| b.kind != Kind::Error), "the error box is still in Settings")?;
+            c.ui.upgrade().unwrap().invoke_toggle_settings();
+            flush().await;
+            want(blocks(c).iter().all(|b| b.kind != Kind::Error), "the error box is still on the tab")?;
             want(c.ui.upgrade().unwrap().get_out_lines().iter().any(|l| l.err), "no red line in the output")
         }
         "missing-file" => {

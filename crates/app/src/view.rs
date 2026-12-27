@@ -179,8 +179,10 @@ pub fn render(st: &State, ui: &AppWindow) {
     ];
     ui.set_tabs(model(tabs.iter().map(|(id, label, icon, n)| TabItem { id: s(id), label: s(label), icon: s(icon), badge: badge(*n) }).collect()));
 
+    let error = (!st.error.is_empty()).then(|| Block { text: s(&st.error), ..block(Kind::Error, "error") });
     let blocks = if st.show_settings {
-        settings(st)
+        // above the settings: the page is longer than the window
+        error.into_iter().chain(settings(st)).collect()
     } else if cur.is_none() {
         vec![Block { text: s("No watch connected"), ..block(Kind::Welcome, "") }]
     } else {
@@ -193,9 +195,7 @@ pub fn render(st: &State, ui: &AppWindow) {
             "activities" => activities(st),
             _ => overview(st),
         };
-        if !st.error.is_empty() {
-            b.push(Block { text: s(&st.error), ..block(Kind::Error, "") });
-        }
+        b.extend(error);
         b
     };
     ui.set_blocks(model(blocks));

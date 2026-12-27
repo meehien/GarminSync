@@ -837,10 +837,20 @@ export component BlockView inherits VerticalLayout {
             padding-right: 12px;
             padding-top: 10px;
             padding-bottom: 10px;
-            Text {
-                text: "Something went wrong";
-                font-weight: 700;
-                color: Palette.bad;
+            HorizontalLayout {
+                Text {
+                    text: "Something went wrong";
+                    font-weight: 700;
+                    color: Palette.bad;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                IconBtn {
+                    icon: "x";
+                    label: "Dismiss";
+                    tip: "Dismiss";
+                    clicked => { Act.button("error", "", "dismiss"); }
+                }
             }
             // selectable, to copy the error
             TextInput {

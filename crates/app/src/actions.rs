@@ -186,6 +186,11 @@ fn button(c: &Rc<Ctl>, block: &str, row: &str, id: &str) {
     }
     match (block.as_str(), id.as_str()) {
         (_, "noop") => {}
+        // the output keeps the error's line
+        ("error", "dismiss") => {
+            c.st.borrow_mut().error.clear();
+            c.render();
+        }
         ("settings", "done") => {
             c.st.borrow_mut().show_settings = false;
             c.render();

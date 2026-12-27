@@ -7,7 +7,7 @@
 //! call together with the Express consumer key and secret (see keys.rs). The
 //! token does not expire; a 401 means signing in again.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, Mac};
@@ -425,16 +425,21 @@ impl Connect {
             .header("Accept", "application/json")
             .call()
             .map_err(|e| status_error(e, "upload settings"))?;
-        let v: Value = Self::json(r, "upload settings")?;
-        let mut out = Vec::new();
-        for t in v["dataTypes"].as_array().into_iter().flatten() {
-            for l in t["uploadLocations"].as_array().into_iter().flatten() {
-                if let Some(u) = l["url"].as_str() {
-                    out.push((t["dataTypeName"].as_str().unwrap_or("").to_string(), u.to_string(), l["requiresAuthentication"].as_bool().unwrap_or(true)));
-                }
+        Ok(locations(&Self::json(r, "upload settings")?))
+    }
+
+    /// Connect takes a file first and turns it into an activity afterwards;
+    /// until then it answers that it does not have the activity. As Express,
+    /// this asks at the interval Connect gives while the answer is 202, for
+    /// 30 s at most. The file is uploaded either way.
+    fn wait_until_processed(&self, at: &str, wait: Duration) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while Instant::now() + wait < end {
+            std::thread::sleep(wait);
+            if !self.get(at).is_ok_and(|r| r.status() == 202) {
+                return;
             }
         }
-        Ok(out)
     }
 
     /// Uploads one file. Ok(true) when Connect took it, Ok(false) when it
@@ -445,6 +450,7 @@ impl Connect {
         let r = req.header("Content-Type", "application/octet-stream").header("Accept", "application/json").send(data);
         match r {
             Ok(r) => {
+                let taken_in = (r.status() == 202).then(|| processing(r.headers())).flatten();
                 let v: Value = Self::json(r, "upload").unwrap_or_default();
                 let fails = v["detailedImportResult"]["failures"].as_array().cloned().unwrap_or_default();
                 // Express treats failure codes 202 and 408 as "already there".
@@ -452,12 +458,42 @@ impl Connect {
                 if !fails.is_empty() && !dup {
                     bail!("Connect did not take the file: {}", fails[0]["messages"][0]["content"].as_str().unwrap_or("no reason given"));
                 }
+                if let (false, Some((at, wait))) = (dup, taken_in) {
+                    self.wait_until_processed(&at, wait);
+                }
                 Ok(!dup)
             }
             Err(ureq::Error::StatusCode(409)) => Ok(false),
             Err(e) => Err(status_error(e, "upload")),
         }
     }
+}
+
+/// The member `name` of a JSON object, whatever its case: the upload
+/// configuration service writes DataTypes, the Connect services dataTypes.
+fn member<'a>(v: &'a Value, name: &str) -> &'a Value {
+    v.as_object().and_then(|o| o.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))).map_or(&Value::Null, |(_, v)| v)
+}
+
+/// The upload places in the reply of the upload configuration service.
+fn locations(v: &Value) -> Vec<(String, String, bool)> {
+    let mut out = Vec::new();
+    for t in member(v, "dataTypes").as_array().into_iter().flatten() {
+        for l in member(t, "uploadLocations").as_array().into_iter().flatten() {
+            if let Some(u) = member(l, "url").as_str() {
+                out.push((member(t, "dataTypeName").as_str().unwrap_or("").to_string(), u.to_string(), member(l, "requiresAuthentication").as_bool().unwrap_or(true)));
+            }
+        }
+    }
+    out
+}
+
+/// Where Connect says how far an activity it accepted is, and how long to
+/// wait between two questions.
+fn processing(h: &ureq::http::HeaderMap) -> Option<(String, Duration)> {
+    let at = h.get("location")?.to_str().ok().filter(|l| l.contains("activity-service"))?;
+    let ms = h.get("location-in-milliseconds").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(1000);
+    Some((at.to_string(), Duration::from_millis(ms)))
 }
 
 /// An HTTP status from a Garmin service (401 means signing in again).
@@ -601,6 +637,33 @@ mod tests {
         let mut w = TicketWatch::default();
         let (_, s) = w.navigated("https://b.example/end?x=1&ticket=ST-9").unwrap();
         assert_eq!(s, "https://b.example/end?x=1");
+    }
+
+    #[test]
+    fn reads_the_upload_places_as_the_service_writes_them() {
+        // The service's own spelling, in capitals, and the one of Connect.
+        let v = serde_json::json!({"DataTypes": [
+            {"DataTypeName": "FIT_TYPE_4", "ExpectedSources": [], "ShouldDelete": false, "UploadLocations": [
+                {"RequiresAuthentication": true, "RequiresUserConsent": false, "Url": "https://a.example/upload/activity", "RequiredConsentTypes": [], "AuthenticationType": 2}]},
+            {"DataTypeName": "KPI", "UploadLocations": [{"RequiresAuthentication": false, "Url": "https://a.example/kpi"}]}
+        ], "UnitTypeName": "fitness"});
+        let want = [("FIT_TYPE_4", "https://a.example/upload/activity", true), ("KPI", "https://a.example/kpi", false)];
+        let got = locations(&v);
+        assert_eq!(got.iter().map(|(t, u, s)| (t.as_str(), u.as_str(), *s)).collect::<Vec<_>>(), want);
+        let v = serde_json::json!({"dataTypes": [{"dataTypeName": "FIT_TYPE_4", "uploadLocations": [{"url": "https://a.example/x", "requiresAuthentication": true}]}]});
+        assert_eq!(locations(&v).len(), 1);
+    }
+
+    #[test]
+    fn waits_only_for_an_activity() {
+        let mut h = ureq::http::HeaderMap::new();
+        assert!(processing(&h).is_none());
+        h.insert("location", "https://a.example/activity-service/activity/status/1/2".parse().unwrap());
+        assert_eq!(processing(&h).unwrap().1, Duration::from_millis(1000));
+        h.insert("location-in-milliseconds", "250".parse().unwrap());
+        assert_eq!(processing(&h).unwrap().1, Duration::from_millis(250));
+        h.insert("location", "https://a.example/other".parse().unwrap());
+        assert!(processing(&h).is_none());
     }
 
     #[test]
