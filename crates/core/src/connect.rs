@@ -309,7 +309,8 @@ impl Connect {
         }
     }
 
-    /// Registers the watch to this account (the raw GarminDevice.xml).
+    /// Registers the watch to this account (the raw GarminDevice.xml). A
+    /// watch the account had retired stays retired until it is set to active.
     pub fn register(&self, device_xml: &str) -> Result<()> {
         let url = format!("{CONNECT}/device-service/deviceregistration/device");
         let r = self
@@ -318,10 +319,25 @@ impl Connect {
             .header("Accept", "application/json")
             .send(device_xml.as_bytes());
         match r {
-            Ok(_) => Ok(()),
+            Ok(r) => {
+                if retired(&Self::optional_json(r, "register")?) {
+                    self.set_active(device_xml)?;
+                }
+                Ok(())
+            }
             Err(ureq::Error::StatusCode(409)) => bail!("the watch is registered to another Garmin account"),
             Err(e) => Err(status_error(e, "register")),
         }
+    }
+
+    fn set_active(&self, device_xml: &str) -> Result<()> {
+        let url = format!("{CONNECT}/device-service/deviceregistration/device/status/{}", crate::device_xml::DeviceXml::parse(device_xml)?.unit_id);
+        self.headers(ureq::put(&url), "PUT", &url, true)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .send(&serde_json::to_vec(&json!({ "deviceStatus": "active" }))?[..])
+            .map_err(|e| status_error(e, "set the watch active"))?;
+        Ok(())
     }
 
     /// Newer versions of the installed store apps, `apps` as (UUID hex,
@@ -613,6 +629,11 @@ fn optional_reply(content_type: &str, body: &[u8]) -> Result<Value> {
     }
 }
 
+/// Whether the reply to a registration says that the watch is retired.
+fn retired(v: &Value) -> bool {
+    member(v, "deviceStatus").as_str() == Some("retired")
+}
+
 /// Whether the reply to an upload says that Connect already had the file
 /// (failure codes 202 and 408). Any other failure is an error, also next to
 /// one of these.
@@ -888,6 +909,14 @@ mod tests {
         assert!(optional_reply("text/plain", b"OK").unwrap().is_null());
         assert_eq!(optional_reply("application/json;charset=UTF-8", b"{\"a\": 1}").unwrap()["a"], 1);
         assert!(optional_reply("application/json;charset=UTF-8", b"{\"detailedImportResult\": {\"fail").is_err());
+    }
+
+    #[test]
+    fn sees_a_retired_watch_in_the_registration() {
+        assert!(retired(&serde_json::json!({"unitId": 1, "deviceStatus": "retired"})));
+        assert!(!retired(&serde_json::json!({"unitId": 1, "deviceStatus": "active"})));
+        assert!(!retired(&serde_json::json!({"unitId": 1, "deviceStatus": null})));
+        assert!(!retired(&Value::Null));
     }
 
     #[test]
